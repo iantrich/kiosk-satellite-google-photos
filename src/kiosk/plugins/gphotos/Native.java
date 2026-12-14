@@ -128,6 +128,9 @@ final class Native {
     /** A view on screen that draws scenes. Called from the worker, so implementations hand over to the main thread. */
     interface Display {
         void show(Scene scene);
+
+        /** The time and weather drawn over the photos. Called from the worker, like show. */
+        default void hud(Hud hud) {}
     }
 
     /** Keeps the latest scene and passes it to every view on display, including ones created later. Thread safe. */
@@ -153,16 +156,25 @@ final class Native {
         int height() { return height; }
 
         void onResize(Runnable listener) { resizeListener = listener; }
+        private volatile Hud hud = Hud.NONE;
 
         void show(Scene next) {
             scene = next;
             for (Display display : displays) display.show(next);
         }
 
+        void hud(Hud next) {
+            hud = next;
+            for (Display display : displays) display.hud(next);
+        }
+
         Scene scene() { return scene; }
+
+        Hud hud() { return hud; }
 
         void attach(Display display) {
             displays.add(display);
+            display.hud(hud);
             Scene current = scene;
             if (current != null) display.show(current);
         }
