@@ -176,8 +176,6 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     private String prefetchedSizing;
     private String lastDocument;
     /** The album part of the status line, and the full line last shown, so pairing news can be added to it. */
-    private String albumStatus;
-    private boolean albumStatusError;
     private String shownStatus;
     private int failures;
 
