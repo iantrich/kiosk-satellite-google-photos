@@ -44,6 +44,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     static final String ORDER_ALBUM = "Album order";
     static final String ORDER_MONTH = "Shuffle, weighted to this month";
     static final String PAIR_RANDOM = "Random";
+    static final String VIEW_KEY = "photo-viewer";
     static final String CLOCK_12 = "12 hour";
     static final String CLOCK_24 = "24 hour";
     private static final String ENTITY_EVENT = "ks.ha.entity.";
@@ -156,6 +157,14 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     private volatile Boolean drawnLandscape;
     private volatile boolean stopped;
     private volatile boolean showing;
+    /** How many photo viewers are open, which keeps the slideshow running outside the screensaver. */
+    private volatile int viewers;
+    /** Set by Previous, and used up by the next photo change. */
+    private volatile boolean backRequested;
+    /** Photos shown before the current one, and ones stepped back over. Worker thread only. */
+    private final java.util.ArrayDeque<Album.Photo> history = new java.util.ArrayDeque<>();
+    private final java.util.ArrayDeque<Album.Photo> forward = new java.util.ArrayDeque<>();
+    private static final int HISTORY = 30;
     private ScheduledExecutorService worker;
     private ScheduledFuture<?> pending;
     private int generation;
@@ -239,6 +248,16 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         } catch (UnsupportedOperationException | LinkageError olderHost) {
             nativeMode = false;
         }
+        // Kiosk Satellite 2026.12.29 and later can also show the photos as a full-screen view with next and previous.
+        try {
+            host.registerView(VIEW_KEY, new PhotoView.Factory(screen, new PhotoView.Controls() {
+                @Override public void next() { schedule(0, true); }
+                @Override public void previous() { backRequested = true; schedule(0, true); }
+                @Override public void viewing(boolean open) { viewers = Math.max(0, viewers + (open ? 1 : -1)); update(); }
+            }));
+        } catch (UnsupportedOperationException | LinkageError olderHost) {
+            // The screensaver still works without the view.
+        }
         // The view's own size is what is really drawn, so a change of orientation there replaces a pair at once.
         screen.onResize(() -> {
             int[] size = screenSize();
@@ -282,6 +301,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     @Override
     public void execute(String command, Map<String, Object> arguments) {
         if ("next".equals(command)) schedule(0, true);
+        else if ("previous".equals(command)) { backRequested = true; schedule(0, true); }
         else if ("reload".equals(command)) worker.execute(() -> { loadedLinks = null; run(false, currentGeneration()); });
         else throw new IllegalArgumentException("Unknown command: " + command);
     }
@@ -385,7 +405,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     /** Cycles only while this mode is on screen, not while another screensaver mode runs. */
     private void update() {
         String v = view;
-        boolean now = screensaverActive && (UNKNOWN.equals(v) || MODE.equals(v));
+        boolean now = viewers > 0 || screensaverActive && (UNKNOWN.equals(v) || MODE.equals(v));
         if (now == active) return;
         active = now;
         Config c = config;
@@ -442,7 +462,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
             // Expired download addresses come back fresh with the album.
             if (sources.takeExpired()) loadedAt = 0;
             boolean changed = !c.links.equals(loadedLinks) || photos.isEmpty();
-            if (changed) load(c);
+            if (changed) { history.clear(); forward.clear(); load(c); }
             else if (System.currentTimeMillis() - loadedAt > c.refreshMs) refresh(c);
             // A different album, or a photo that no longer suits the screen, is replaced right away.
             if (advance || changed || shown == null || !suits(shown.photo(), wanted(c))
@@ -506,9 +526,19 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     }
 
     private void showNext(Config c) throws IOException {
+        // Previous goes back through the photos shown, Next first goes forward again over any stepped back over.
+        boolean wantBack = backRequested;
+        backRequested = false;
+        Album.Photo revisit = wantBack ? history.pollLast() : forward.pollLast();
+        // Nothing earlier to go back to: keep the current photo.
+        if (wantBack && revisit == null && shown != null) {
+            redraw(c);
+            return;
+        }
+        Album.Photo before = shown == null ? null : shown.photo();
         Slides.Frame image = null;
         Album.Photo photo = null;
-        if (prefetched != null && sizing(c).equals(prefetchedSizing) && suits(prefetchedPhoto, wanted(c))) {
+        if (revisit == null && prefetched != null && sizing(c).equals(prefetchedSizing) && suits(prefetchedPhoto, wanted(c))) {
             image = prefetched;
             photo = prefetchedPhoto;
         }
@@ -516,7 +546,8 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         IOException error = null;
         // Skip a few photos that fail to download, such as ones removed from the album.
         for (int attempt = 0; image == null && attempt < 4; attempt++) {
-            photo = pick(c);
+            photo = revisit != null ? revisit : pick(c);
+            revisit = null;
             try {
                 image = slide(photo, c);
             } catch (IOException | IllegalArgumentException failed) {
@@ -524,6 +555,11 @@ public final class GooglePhotosPlugin implements KioskPlugin {
             }
         }
         if (image == null) throw error != null ? error : new IOException("No photo could be downloaded");
+        if (before != null) {
+            java.util.ArrayDeque<Album.Photo> trail = wantBack ? forward : history;
+            trail.addLast(before);
+            while (trail.size() > HISTORY) trail.removeFirst();
+        }
         long now = System.currentTimeMillis();
         if (nativeMode) {
             Native.Layer previous = shown == null ? null : layer(shown, shownAt, c);
@@ -854,6 +890,8 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         loadedLinks = null;
         loadedAt = 0;
         bag.clear();
+        history.clear();
+        forward.clear();
         position = -1;
         shown = null;
         showing = false;

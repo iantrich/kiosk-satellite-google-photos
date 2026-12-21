@@ -372,12 +372,17 @@ final class SlideshowView extends View implements Native.Display {
 
         Factory(Native.Screen screen) { this.screen = screen; }
 
-        @Override public View create(Context context, KsTheme theme) {
+        @Override public View create(Context context, KsTheme theme) { return open(context, theme, screen); }
+
+        /** A slideshow view showing whatever the plugin shows, kept up to date until {@link #close}. */
+        static SlideshowView open(Context context, KsTheme theme, Native.Screen screen) {
             SlideshowView view = new SlideshowView(context, theme);
             view.screen = screen;
             screen.attach(view);
             return view;
         }
+
+        static void close(Native.Screen screen, SlideshowView view) { screen.detach(view); }
 
         @Override public void onThemeChanged(View view, KsTheme theme) {
             if (view instanceof SlideshowView) ((SlideshowView) view).setTheme(theme);

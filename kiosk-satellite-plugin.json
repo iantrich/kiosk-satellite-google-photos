@@ -12,7 +12,17 @@
   "icon": "icon.png",
   "capabilities": [
     "screensaver",
+    "view",
     "host.read"
+  ],
+  "views": [
+    {
+      "key": "photo-viewer",
+      "title": "Photo Viewer",
+      "icon": "mdi:image-multiple-outline",
+      "layout": "full_bleed",
+      "quickControls": true
+    }
   ],
   "settings": [
     {
