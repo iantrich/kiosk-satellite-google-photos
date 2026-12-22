@@ -370,9 +370,20 @@ final class SlideshowView extends View implements Native.Display {
     static final class Factory implements OverlayFactory {
         private final Native.Screen screen;
 
-        Factory(Native.Screen screen) { this.screen = screen; }
+        private final Runnable next, previous;
 
-        @Override public View create(Context context, KsTheme theme) { return open(context, theme, screen); }
+        /** The screensaver. next and previous run on swipes, which only reach a renderer published with touch. */
+        Factory(Native.Screen screen, Runnable next, Runnable previous) {
+            this.screen = screen;
+            this.next = next;
+            this.previous = previous;
+        }
+
+        @Override public View create(Context context, KsTheme theme) {
+            SlideshowView view = open(context, theme, screen);
+            Swipes.attach(view, context, theme, next, previous);
+            return view;
+        }
 
         /** A slideshow view showing whatever the plugin shows, kept up to date until {@link #close}. */
         static SlideshowView open(Context context, KsTheme theme, Native.Screen screen) {

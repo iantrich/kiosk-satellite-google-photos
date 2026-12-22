@@ -2,8 +2,6 @@
 package kiosk.plugins.gphotos;
 
 import android.content.Context;
-import android.view.GestureDetector;
-import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
 import java.util.List;
@@ -33,20 +31,7 @@ final class PhotoView extends FrameLayout {
         super(context);
         slideshow = Factory.open(context, theme, screen);
         addView(slideshow, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        // A swipe left shows the next photo and a swipe right the one before.
-        final int distance = theme.px(64);
-        final GestureDetector swipes = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
-            @Override public boolean onDown(MotionEvent event) { return true; }
-
-            @Override public boolean onFling(MotionEvent from, MotionEvent to, float velocityX, float velocityY) {
-                if (from == null || to == null) return false;
-                float dx = to.getX() - from.getX(), dy = to.getY() - from.getY();
-                if (Math.abs(dx) < distance || Math.abs(dx) < Math.abs(dy) * 1.5f) return false;
-                if (dx < 0) controls.next(); else controls.previous();
-                return true;
-            }
-        });
-        setOnTouchListener((view, event) -> swipes.onTouchEvent(event));
+        Swipes.attach(this, context, theme, controls::next, controls::previous);
     }
 
     /** Called when the view becomes visible or leaves, so the plugin knows whether a viewer is open. */

@@ -65,6 +65,14 @@
       "group": "Timing"
     },
     {
+      "key": "swipeScreensaver",
+      "type": "boolean",
+      "title": "Swipe to change photos",
+      "default": false,
+      "group": "Timing",
+      "description": "Swipe the screensaver left for the next photo and right for the one before. While this is on, double tap to close the screensaver."
+    },
+    {
       "key": "order",
       "type": "select",
       "title": "Order",
