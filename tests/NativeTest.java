@@ -129,6 +129,8 @@ public final class NativeTest {
         stackedPairs();
         viewSizeDecides();
         fallbackOnOlderHosts();
+        screensaverButtons();
+        swipes();
         screenKeepsLatestScene();
         System.out.println("NativeTest passed");
     }
@@ -138,6 +140,52 @@ public final class NativeTest {
         java.lang.reflect.Field field = SlideshowView.Factory.class.getDeclaredField("screen");
         field.setAccessible(true);
         return (Native.Screen) field.get(factory);
+    }
+
+    /** A Kiosk Satellite whose screensavers can take taps. */
+    static final class TouchHost extends Host {
+        volatile boolean touch;
+        @Override public void publishScreensaverView(String key, String title, OverlayFactory factory) {
+            super.publishScreensaverView(key, title, factory);
+            touch = false;
+        }
+        @Override public void publishScreensaverView(String key, String title, OverlayFactory factory, boolean touch) {
+            super.publishScreensaverView(key, title, factory);
+            this.touch = touch;
+        }
+    }
+
+    static void swipes() {
+        check(PhotoView.swipe(-200, 10, 96) == 1, "Swiping left shows the next photo");
+        check(PhotoView.swipe(200, -10, 96) == -1, "Swiping right shows the previous photo");
+        check(PhotoView.swipe(-40, 0, 96) == 0, "A short drag is not a swipe");
+        check(PhotoView.swipe(-200, 180, 96) == 0, "A diagonal or vertical drag is not a swipe");
+    }
+
+    static void screensaverButtons() throws Exception {
+        TouchHost host = new TouchHost();
+        GooglePhotosPlugin plugin = new GooglePhotosPlugin(new FakeHttp(), new SourcesTest.FakeShrinker(), new FakeDecoder());
+        Map<String, Object> on = settings(SHORT);
+        on.put("screensaverButtons", true);
+        try {
+            plugin.start(host, settings(SHORT));
+            check(host.factory instanceof SlideshowView.Factory && !host.touch, "Plain screensaver by default");
+            plugin.configure(on);
+            check(host.factory instanceof PhotoView.Screensaver && host.touch, "Buttons take taps once turned on");
+            plugin.configure(settings(SHORT));
+            check(host.factory instanceof SlideshowView.Factory && !host.touch, "Plain again once turned off");
+        } finally {
+            plugin.stop();
+        }
+        // Without touch screensavers the setting leaves the plain one.
+        Host older = new Host();
+        GooglePhotosPlugin second = new GooglePhotosPlugin(new FakeHttp(), new SourcesTest.FakeShrinker(), new FakeDecoder());
+        try {
+            second.start(older, on);
+            check(older.factory instanceof SlideshowView.Factory, "Plain screensaver on an older host");
+        } finally {
+            second.stop();
+        }
     }
 
     static void nativeSlideshow() throws Exception {
