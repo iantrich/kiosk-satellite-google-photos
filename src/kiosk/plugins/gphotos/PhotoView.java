@@ -2,25 +2,21 @@
 package kiosk.plugins.gphotos;
 
 import android.content.Context;
-import android.graphics.Color;
-import android.graphics.drawable.Drawable;
-import android.graphics.drawable.GradientDrawable;
-import android.view.Gravity;
+import android.view.GestureDetector;
+import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.ImageView;
-import android.widget.TextView;
 import java.util.List;
 import me.jxl.kiosk.plugins.KsTheme;
 import me.jxl.kiosk.plugins.KsViewContext;
 import me.jxl.kiosk.plugins.PluginViewFactory;
 
 /**
- * The photo viewer: a full-screen Kiosk Satellite view that shows the same slideshow as the screensaver, with a
- * previous button at the left edge and a next button at the right edge, both halfway down the screen.
+ * The photo viewer: a full-screen Kiosk Satellite view that shows the same slideshow as the screensaver. Swiping left
+ * shows the next photo and swiping right the one before.
  */
 final class PhotoView extends FrameLayout {
-    /** What the buttons and the view's showing and hiding ask of the plugin. All called on the main thread. */
+    /** What swipes and the view's showing and hiding ask of the plugin. All called on the main thread. */
     interface Controls {
         void next();
 
@@ -37,42 +33,20 @@ final class PhotoView extends FrameLayout {
         super(context);
         slideshow = Factory.open(context, theme, screen);
         addView(slideshow, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        addView(button(context, theme, "mdi:chevron-left", "\u2039", "Previous photo", controls::previous, Gravity.START));
-        addView(button(context, theme, "mdi:chevron-right", "\u203A", "Next photo", controls::next, Gravity.END));
-    }
+        // A swipe left shows the next photo and a swipe right the one before.
+        final int distance = theme.px(64);
+        final GestureDetector swipes = new GestureDetector(context, new GestureDetector.SimpleOnGestureListener() {
+            @Override public boolean onDown(MotionEvent event) { return true; }
 
-    /** A round, translucent button over the photo, centered vertically against one side. */
-    private static View button(Context context, KsTheme theme, String icon, String fallback, String label,
-                               Runnable action, int side) {
-        int size = theme.px(56);
-        GradientDrawable background = new GradientDrawable();
-        background.setShape(GradientDrawable.OVAL);
-        background.setColor(0x80000000);
-        Drawable glyph = theme.icon(icon, "onSurface");
-        View view;
-        if (glyph != null) {
-            glyph.setTint(Color.WHITE);
-            ImageView image = new ImageView(context);
-            image.setImageDrawable(glyph);
-            image.setScaleType(ImageView.ScaleType.CENTER);
-            view = image;
-        } else {
-            // An older icon set without the chevrons.
-            TextView text = new TextView(context);
-            text.setText(fallback);
-            text.setTextColor(Color.WHITE);
-            text.setTextSize(32);
-            text.setGravity(Gravity.CENTER);
-            view = text;
-        }
-        view.setBackground(background);
-        view.setContentDescription(label);
-        view.setClickable(true);
-        view.setOnClickListener(v -> action.run());
-        LayoutParams params = new LayoutParams(size, size, side | Gravity.CENTER_VERTICAL);
-        params.leftMargin = params.rightMargin = theme.px(16);
-        view.setLayoutParams(params);
-        return view;
+            @Override public boolean onFling(MotionEvent from, MotionEvent to, float velocityX, float velocityY) {
+                if (from == null || to == null) return false;
+                float dx = to.getX() - from.getX(), dy = to.getY() - from.getY();
+                if (Math.abs(dx) < distance || Math.abs(dx) < Math.abs(dy) * 1.5f) return false;
+                if (dx < 0) controls.next(); else controls.previous();
+                return true;
+            }
+        });
+        setOnTouchListener((view, event) -> swipes.onTouchEvent(event));
     }
 
     /** Called when the view becomes visible or leaves, so the plugin knows whether a viewer is open. */
@@ -98,7 +72,10 @@ final class PhotoView extends FrameLayout {
         }
 
         @Override public View create(Context context, KsTheme theme, KsViewContext viewContext) {
-            return new PhotoView(context, theme, screen, controls);
+            PhotoView view = new PhotoView(context, theme, screen, controls);
+            // Horizontal drags belong to the viewer, so they change photos instead of sliding Compass away.
+            viewContext.claimTouch(view, true, false);
+            return view;
         }
 
         @Override public void onThemeChanged(View view, KsTheme theme) {
