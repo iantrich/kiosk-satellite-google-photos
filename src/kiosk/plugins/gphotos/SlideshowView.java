@@ -450,12 +450,18 @@ final class SlideshowView extends View implements Native.Display {
      */
     private void drawHud(Canvas canvas, int width, int height) {
         Hud current = hud;
-        if (current.isEmpty() || width == 0 || height == 0) return;
+        Native.Scene showing = scene;
+        boolean photo = showing != null && !showing.isMessage();
+        String place = photo ? showing.current.place : "";
+        String before = photo && showing.previous != null ? showing.previous.place : place;
+        double faded = photo && showing.previous != null && showing.style.fadeSeconds > 0
+            ? clamp((System.currentTimeMillis() - showing.fadeStart) / (showing.style.fadeSeconds * 1000)) : 1;
+        if (faded >= 1) before = place;
+        if (current.isEmpty() && place.isEmpty() && before.isEmpty() || width == 0 || height == 0) return;
         float unit = Math.min(width, height) / 100f;
         float margin = 3 * unit;
         // The clock and weather make room for the thumbs down button in the corner.
-        Native.Scene showing = scene;
-        float start = showing != null && !showing.isMessage() && showing.current.reviewable
+        float start = photo && showing.current.reviewable
             ? margin + ThumbsButtons.size(width, height) + 2.5f * unit : margin;
         long now = System.currentTimeMillis();
         java.util.TimeZone zone = java.util.TimeZone.getDefault();
@@ -471,8 +477,9 @@ final class SlideshowView extends View implements Native.Display {
 
         float bottom = height - margin;
         if (current.clock == 0) {
-            // Weather alone sits in the corner on its own.
-            drawWeather(canvas, current, start, bottom - 1 * unit, unit);
+            // Weather alone sits in the corner on its own, with the place above it.
+            if (current.hasWeather()) drawWeather(canvas, current, start, bottom - 1 * unit, unit);
+            drawPlace(canvas, before, place, faded, start, bottom - (current.hasWeather() ? 8.5f : 1) * unit, unit);
             return;
         }
         String[] time = Hud.time(now, current.clock, zone, locale);
@@ -491,6 +498,7 @@ final class SlideshowView extends View implements Native.Display {
             right += 1 * unit + markerPaint.measureText(time[1]);
         }
         canvas.drawText(Hud.date(now, zone, locale), start, baseline - digits - 1.8f * unit, datePaint);
+        drawPlace(canvas, before, place, faded, start, baseline - digits - 6.8f * unit, unit);
         // Bottom aligned: the icon and the temperature stand on the same line as the digits.
         if (current.hasWeather()) drawWeather(canvas, current, right + 3 * unit, baseline, unit);
         if (tickAt <= now) {
@@ -498,6 +506,19 @@ final class SlideshowView extends View implements Native.Display {
             tickAt = now + delay;
             if (visible) postInvalidateDelayed(delay + 100);
         }
+    }
+
+    /** Where the photo was taken. It fades with the photos when the place changes. */
+    private void drawPlace(Canvas canvas, String before, String place, double faded, float left, float baseline, float unit) {
+        datePaint.setTextSize(3.8f * unit);
+        datePaint.setShadowLayer(1.5f * unit, 0, 0, Color.BLACK);
+        if (!before.equals(place)) {
+            datePaint.setAlpha((int) Math.round(255 * (1 - faded)));
+            canvas.drawText(before, left, baseline, datePaint);
+            datePaint.setAlpha((int) Math.round(255 * faded));
+        }
+        canvas.drawText(place, left, baseline, datePaint);
+        datePaint.setAlpha(255);
     }
 
     /** The condition's icon, or its name if KS has no such icon, then the temperature, all standing on a baseline. */

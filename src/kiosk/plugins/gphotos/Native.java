@@ -76,6 +76,8 @@ final class Native {
         boolean marked;
         /** Show a thumbs down button in the lower left corner of each photo. */
         boolean reviewable;
+        /** Where it was taken, drawn above the date, or empty. */
+        String place = "";
 
         Layer(Picture picture, Slides.Fit fit, String caption, long start) {
             this(picture, fit, caption, null, null, null, null, false, start);

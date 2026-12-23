@@ -10,6 +10,7 @@ A [Kiosk Satellite](https://github.com/jxlarrea/kiosk-satellite) plugin that tur
 - A crop limit, so panoramas and portraits are never cropped beyond what you allow, and a choice of which part stays in view.
 - Adjustable time per photo, crossfade duration and optional slow zoom (Ken Burns) effect.
 - Optional date-taken caption.
+- Optional photo location for pictures taken away from your home city (Google Photos).
 - Optional clock and weather in the lower left corner: the date and the time in 12 or 24 hour format, with the weather from Home Assistant beside it.
 - Photos show at your screen's full resolution, downloaded one ahead so each change is instant.
 - Picks up new photos added to the album every few hours.
@@ -100,6 +101,8 @@ The weather needs Kiosk Satellite to be connected to Home Assistant. If the enti
 
 | Setting | What it does |
 | --- | --- |
+| Show photo location | Shows where a photo was taken, such as Paris, France, in the lower left corner above the date. Google Photos only, for albums that share photo locations. Off by default. Needs Kiosk Satellite 2026.10.35 or later |
+| Home city | Photos taken here show no location. Type it as it appears on screen (City, ST), or just the city name. Separate several with semicolons. Empty shows every location |
 | Show date taken | **Off**, **Month and year** or **Full date**, in the bottom right corner |
 | Buttons on the screensaver | Previous and next buttons at the sides of the screensaver, and swipe left or right to change photos. With this on, **double tap** closes the screensaver and a single tap does not, so two quick presses of a button may close it too. Off by default. Needs a Kiosk Satellite version with touch screensavers |
 | Maximum photo size | Caps the download size at 1280, 1920 or 2560 pixels on the long side |

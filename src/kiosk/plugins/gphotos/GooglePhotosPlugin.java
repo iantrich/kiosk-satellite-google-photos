@@ -62,6 +62,9 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         final boolean videos;
         /** The Home Assistant to-do list a thumbs down adds to, or empty for no button. Native renderer only. */
         final String reviewList;
+        /** Show where a photo was taken above the date, unless it is one of the home cities. Native renderer only. */
+        final boolean location;
+        final String homeCity;
         /** Show only photos whose orientation matches the screen's. */
         final boolean matchOrientation;
         final long intervalMs;
@@ -93,6 +96,8 @@ public final class GooglePhotosPlugin implements KioskPlugin {
             refreshMs = Math.round(number(settings.get("refreshHours"), 6, 1, 168) * 60 * MINUTE);
             videos = Boolean.TRUE.equals(settings.get("playVideos"));
             reviewList = todoList(settings);
+            location = Boolean.TRUE.equals(settings.get("showLocation"));
+            homeCity = string(settings.get("homeCity"), "").trim();
             matchOrientation = Boolean.TRUE.equals(settings.get("matchOrientation"));
             intervalMs = Math.round(number(settings.get("interval"), 30, 5, 3600) * 1000);
             Object order = settings.get("order");
@@ -127,7 +132,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         }
 
         private String key() {
-            return links + "|" + videos + "|" + reviewList + "|" + refreshMs + "|" + matchOrientation + "|" + intervalMs + "|" + shuffle + "|" + monthWeight + "|" + fadeSeconds + "|" + zoom + "|"
+            return links + "|" + videos + "|" + reviewList + "|" + location + "|" + homeCity + "|" + refreshMs + "|" + matchOrientation + "|" + intervalMs + "|" + shuffle + "|" + monthWeight + "|" + fadeSeconds + "|" + zoom + "|"
                 + zoomAmount + "|" + focusY + "|" + background + "|" + pairByDate + "|" + divider + "|" + date + "|" + sizing();
         }
 
@@ -152,6 +157,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
 
     private final Http http;
     private final Sources sources;
+    private final Places places;
     private final Random random = new Random();
 
     // Shared between callbacks and the worker.
@@ -245,6 +251,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     GooglePhotosPlugin(Http http, Shrinker shrinker, Native.Decoder decoder) {
         this.http = http;
         this.sources = new Sources(http, shrinker);
+        this.places = new Places(http);
         this.decoder = decoder;
     }
 
@@ -773,7 +780,23 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         // Only worth telling apart when videos are in the mix.
         layer.marked = c.videos && !c.date.isEmpty();
         layer.reviewable = !c.reviewList.isEmpty();
+        layer.place = location(frame, c);
         return layer;
+    }
+
+    /** Where the slide was taken, away from home. A pair from two places names both. */
+    private String location(Slides.Frame frame, Config c) {
+        if (!c.location) return "";
+        String place = awayFrom(frame.photo(), c);
+        if (!(frame instanceof Native.Pair)) return place;
+        String second = awayFrom(((Native.Pair) frame).second.photo, c);
+        if (place.isEmpty() || place.equals(second)) return second;
+        return second.isEmpty() ? place : place + " \u00b7 " + second;
+    }
+
+    private String awayFrom(Album.Photo photo, Config c) {
+        String place = places.of(photo);
+        return Places.isHome(place, c.homeCity) ? "" : place;
     }
 
     private Native.Layer plainLayer(Slides.Frame frame, long start, Config c) {
@@ -833,6 +856,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         Album.Photo photo = pick(c);
         try {
             prefetched = slide(photo, c);
+            if (nativeMode) location(prefetched, c);
             prefetchedPhoto = photo;
             prefetchedSizing = sizing(c);
         } catch (IOException | IllegalArgumentException skipped) {
