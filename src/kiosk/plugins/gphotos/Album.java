@@ -72,8 +72,9 @@ final class Album {
      * page and the paging call. The date is optional, so a change there still finds the photos.
      */
     private static final Pattern ITEM = Pattern.compile(
-        "\\[\"([A-Za-z0-9_-]{16,})\",\\[\"(https://lh3\\.googleusercontent\\.com/[A-Za-z0-9_/-]+)\",(\\d+),(\\d+)"
-            + "(?:(?:[^\\[\\]\"]|\\[[^\\[\\]]*\\])*\\],(\\d{9,14})[,\\]])?");
+        "\\[\"([A-Za-z0-9_-]{16,})\",\\[\"(https://lh3\\.googleusercontent\\.com/[A-Za-z0-9_/-]+)\",(\\d+),(\\d+)");
+    /** The date the photo was taken follows the array holding its address and size. */
+    private static final Pattern TAKEN = Pattern.compile(",(\\d{9,14})[,\\]]");
     private static final Pattern CANONICAL = Pattern.compile("<link\\s+rel=\"canonical\"\\s+href=\"([^\"]+)\"");
     private static final Pattern SHARE_PATH = Pattern.compile("/share/([A-Za-z0-9_-]+)");
     private static final Pattern KEY = Pattern.compile("[?&]key=([A-Za-z0-9_-]+)");
@@ -210,11 +211,21 @@ final class Album {
             // A video's address gives a still frame, so videos are skipped unless they are to be played.
             boolean video = isVideo(text, matcher.start());
             if (video && !videos) continue;
-            long taken = matcher.group(5) == null ? 0 : Long.parseLong(matcher.group(5));
+            long taken = taken(text, text.indexOf('[', matcher.start() + 1));
             photos.put(id, new Photo(id, url, parse(matcher.group(3)), parse(matcher.group(4)), taken, video));
             added++;
         }
         return added;
+    }
+
+    /**
+     * When the photo was taken, or 0. The array starting at details can nest other arrays and strings to any depth, so
+     * it is skipped by matching its brackets.
+     */
+    private static long taken(String text, int details) {
+        Matcher date = TAKEN.matcher(text);
+        date.region(itemEnd(text, details), text.length());
+        return date.lookingAt() ? Long.parseLong(date.group(1)) : 0;
     }
 
     /** Whether the item starting with the bracket at start carries Google's video key. */

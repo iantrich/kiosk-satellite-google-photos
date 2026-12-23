@@ -224,6 +224,10 @@ public final class GooglePhotosTest {
         Map<String, Album.Photo> bare = new LinkedHashMap<>();
         Album.collect("[\"AF1QipPhotoBare0000000\",[\"" + LH3 + "bare\",800,600]]", bare);
         check(bare.size() == 1 && bare.values().iterator().next().taken == 0, "Photo without a date");
+        // Some photos carry nested arrays or strings before the size array closes. Their date still counts.
+        Map<String, Album.Photo> nested = new LinkedHashMap<>();
+        Album.collect("[\"AF1QipPhotoNested00000\",[\"" + LH3 + "nested\",800,600,null,\"x]\",[[1,[2]]]],1608000000000,\"hash\"]", nested);
+        check(nested.values().iterator().next().taken == 1608000000000L, "Date after nested details");
         // Videos carry key 76647426 at the end of their item and are skipped. Motion photos (146008172) stay.
         Map<String, Album.Photo> mixed = new LinkedHashMap<>();
         String video = "[\"AF1QipVideoOne00000000\",[\"" + LH3 + "video\",1080,1920,null,null,null,null,null,[1]],1608000000000,"

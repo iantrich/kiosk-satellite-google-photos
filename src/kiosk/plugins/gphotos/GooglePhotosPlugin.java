@@ -558,7 +558,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         if (prefetchedPhoto != null && indexOf(prefetchedPhoto.id) < 0) clearPrefetch();
         String albums = links.size() == 1 ? "1 album" : links.size() + " albums";
         String time = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
-        albumStatus = all.size() + " photos from " + albums + "." + matching(c) + " Updated " + time + "."
+        albumStatus = all.size() + " photos from " + albums + "." + undated() + matching(c) + " Updated " + time + "."
             + (failed > 0 ? " " + failed + " link" + (failed == 1 ? "" : "s") + " failed: " + firstError.getMessage() : "");
         albumStatusError = failed > 0;
         shownStatus = null;
@@ -849,6 +849,14 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         if (landscape == null || photo.width <= 0 || photo.height <= 0) return true;
         double aspect = (double) photo.width / photo.height;
         return Math.abs(aspect - 1) < SQUARE || (aspect > 1) == landscape;
+    }
+
+    /** How many photos have no date to caption them with, or empty when all have one or dates are off. */
+    private String undated() {
+        int n = 0;
+        for (Album.Photo photo : photos) if (photo.taken <= 0) n++;
+        Config c = config;
+        return n == 0 || c == null || c.date.isEmpty() ? "" : " " + n + " without a date.";
     }
 
     /** How many photos suit the screen, for the status line, or empty when the setting is off. */
