@@ -104,6 +104,7 @@ The weather needs Kiosk Satellite to be connected to Home Assistant. If the enti
 | Show photo location | Shows where a photo was taken, such as Paris, France, in the lower left corner above the date. Google Photos only, for albums that share photo locations. Off by default. Needs Kiosk Satellite 2026.10.35 or later |
 | Home city | Photos taken here show no location. Type it as it appears on screen (City, ST), or just the city name. Separate several with semicolons. Empty shows every location |
 | Show date taken | **Off**, **Month and year** or **Full date**, in the bottom right corner |
+| Buttons on the screensaver | Previous and next buttons at the sides of the screensaver, and swipe left or right to change photos. With this on, **double tap** closes the screensaver and a single tap does not, so two quick presses of a button may close it too. Off by default. Needs a Kiosk Satellite version with touch screensavers |
 | Maximum photo size | Caps the download size at 1280, 1920 or 2560 pixels on the long side |
 | When a photo is too large | Only for Kiosk Satellite versions before 2026.10.35, see below. **Reduce resolution (keep quality)** or **Reduce quality (keep resolution)** |
 | Thumbs down to-do list | A Home Assistant to-do list. When set, each photo has a thumbs down button in its lower left corner. A tap adds the photo or video to the list, with its date and a link to it, shows a tick and moves on. If it could not be added, the button shows a red cross and the photo stays. Nothing is hidden or deleted, so it can come round again. While this is set, double tap to close the screensaver. Needs Kiosk Satellite 2026.10.35 or later, connected to Home Assistant |
@@ -146,9 +147,9 @@ Turn on **Swipe to change photos** to swipe the screensaver left for the next ph
 
 ## Photo Viewer view
 
-On Kiosk Satellite 2026.12.29 or later the plugin also adds a full-screen **Photo Viewer** view. It shows the same slideshow, clock, weather and date as the screensaver. Swipe left for the next photo and right for the one before. Place it under **Settings > Navigation**, add it as a Quick Controls tile, or open it with `ks://view/google-photos-screensaver/photo-viewer`. Allow it per role under **Users & Roles** if needed.
+On Kiosk Satellite 2026.12.29 or later the plugin also adds a full-screen **Photo Viewer** view. It shows the same slideshow, clock, weather and date as the screensaver. Swipe left for the next photo and right for the one before; in Compass navigation, swipe from the side edge of the screen to leave the view. Place it under **Settings > Navigation**, add it as a Quick Controls tile, or open it with `ks://view/google-photos-screensaver/photo-viewer`. Allow it per role under **Users & Roles** if needed.
 
-The viewer claims horizontal drags, so Compass cannot be swiped sideways from it. Vertical swipes still move Compass. The slideshow keeps advancing on its own while the viewer is open. Previous steps back through the last 30 photos shown, and Next steps forward through them again before picking a new one. A `previous` command is also available for automations, next to `next`.
+The slideshow keeps advancing on its own while the viewer is open. Previous steps back through the last 30 photos shown, and Next steps forward through them again before picking a new one. A `previous` command is also available for automations, next to `next`.
 
 ## Build and test
 

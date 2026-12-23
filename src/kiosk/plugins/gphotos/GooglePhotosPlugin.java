@@ -224,14 +224,23 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     private final Native.Screen screen = new Native.Screen();
     /** True when Kiosk Satellite draws the native screensaver, false for the HTML pages of older versions. */
     private volatile boolean nativeMode;
-    /** True when the screensaver was published with touch, for swipes or the thumbs down button. */
-    private boolean touching;
-    /** Whether swipes on the screensaver change photos. */
-    private volatile boolean swipe;
     /** When each photo was last sent to the review list. */
     private final Map<String, Long> sent = new java.util.concurrent.ConcurrentHashMap<>();
     /** Why the last thumbs down did not reach the list, or empty. */
     private volatile String reviewNote = "";
+    /** Whether the native screensaver was last published with swipes. */
+    private boolean swiping;
+    /** Whether the native screensaver was last published with previous and next buttons. */
+    private boolean screensaverButtons;
+    /** Whether it was last published with thumbs down buttons. */
+    private boolean reviewing;
+
+    private final PhotoView.Controls controls = new PhotoView.Controls() {
+        @Override public void next() { schedule(0, true); }
+        @Override public void previous() { backRequested = true; schedule(0, true); }
+        @Override public void thumbsDown(Album.Photo photo) { GooglePhotosPlugin.this.thumbsDown(photo); }
+        @Override public void viewing(boolean open) { viewers = Math.max(0, viewers + (open ? 1 : -1)); update(); }
+    };
 
     public GooglePhotosPlugin() { this(new Http.Default(), new AndroidShrinker(), new AndroidDecoder()); }
 
@@ -268,23 +277,15 @@ public final class GooglePhotosPlugin implements KioskPlugin {
             host.log("Screensaver state unavailable: " + unavailable.getMessage());
             active = true;
         }
-        swipe = Boolean.TRUE.equals(settings.get(SWIPE));
         // Kiosk Satellite 2026.10.35 and later draw a native view, with no page size limit. Older versions refuse it,
         // and the plugin falls back to HTML pages. Either way the mode is listed right away under the same key.
+        screensaverButtons = wantsButtons(settings);
+        swiping = wantsSwipe(settings);
+        reviewing = !todoList(settings).isEmpty();
+        publishNative(host);
+        // Kiosk Satellite 2026.12.29 and later can also show the photos as a full-screen view.
         try {
-            publishNative(host, touch(settings));
-            nativeMode = true;
-        } catch (UnsupportedOperationException | LinkageError olderHost) {
-            nativeMode = false;
-        }
-        // Kiosk Satellite 2026.12.29 and later can also show the photos as a full-screen view with next and previous.
-        try {
-            host.registerView(VIEW_KEY, new PhotoView.Factory(screen, new PhotoView.Controls() {
-                @Override public void next() { showNext(); }
-                @Override public void previous() { showPrevious(); }
-                @Override public void thumbsDown(Album.Photo photo) { GooglePhotosPlugin.this.thumbsDown(photo); }
-                @Override public void viewing(boolean open) { viewers = Math.max(0, viewers + (open ? 1 : -1)); update(); }
-            }));
+            host.registerView(VIEW_KEY, new PhotoView.Factory(screen, controls));
         } catch (UnsupportedOperationException | LinkageError olderHost) {
             // The screensaver still works without the view.
         }
@@ -303,47 +304,44 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         configure(settings);
     }
 
-    private void showNext() { schedule(0, true); }
-
-    private void showPrevious() { backRequested = true; schedule(0, true); }
-
     private static String todoList(Map<String, Object> settings) {
         String id = entityId(settings.get(REVIEW_LIST));
         return id.startsWith("todo.") ? id : "";
     }
 
-    /** Whether the screensaver needs its touches: for swipes, or for the thumbs down button. */
-    private static boolean touch(Map<String, Object> settings) {
-        return Boolean.TRUE.equals(settings.get(SWIPE)) || !todoList(settings).isEmpty();
+    private static boolean wantsButtons(Map<String, Object> settings) {
+        return Boolean.TRUE.equals(settings.get("screensaverButtons"));
+    }
+
+    private static boolean wantsSwipe(Map<String, Object> settings) {
+        return Boolean.TRUE.equals(settings.get(SWIPE));
     }
 
     /**
-     * With touch, the screensaver keeps its touches, so swipes and the thumbs down button work and Kiosk Satellite
-     * closes it on a double tap instead of a single one. A Kiosk Satellite without touch screensavers keeps the plain
-     * one.
+     * Publishes the native screensaver with whatever of buttons, swipes and thumbs down is chosen. With any of them it
+     * keeps its touches, so Kiosk Satellite closes it on a double tap. One without touch screensavers gets the plain
+     * one, and one without native screensavers is left to the HTML pages.
      */
-    private void publishNative(PluginHost host, boolean touch) {
-        SlideshowView.Factory factory = new SlideshowView.Factory(screen,
-            () -> { if (swipe) showNext(); }, () -> { if (swipe) showPrevious(); }, this::thumbsDown);
-        if (touch) {
+    private void publishNative(PluginHost host) {
+        SlideshowView.Factory plain = new SlideshowView.Factory(screen,
+                () -> { if (swiping) controls.next(); }, () -> { if (swiping) controls.previous(); }, this::thumbsDown);
+        if (screensaverButtons || swiping || reviewing) {
             try {
-                host.publishScreensaverView(KEY, TITLE, factory, true);
-                touching = true;
+                host.publishScreensaverView(KEY, TITLE, screensaverButtons
+                        ? new PhotoView.Screensaver(screen, controls)
+                        : plain, true);
+                nativeMode = true;
                 return;
             } catch (UnsupportedOperationException | LinkageError olderHost) {
                 host.log("Touch on the screensaver needs a newer Kiosk Satellite.");
             }
         }
-        host.publishScreensaverView(KEY, TITLE, factory);
-        touching = false;
-    }
-
-    /** Publishes the screensaver again when it starts or stops needing touches. */
-    private void applyTouch(Map<String, Object> settings) {
-        swipe = Boolean.TRUE.equals(settings.get(SWIPE));
-        boolean touch = touch(settings);
-        PluginHost h = host;
-        if (h != null && nativeMode && touch != touching) publishNative(h, touch);
+        try {
+            host.publishScreensaverView(KEY, TITLE, plain);
+            nativeMode = true;
+        } catch (UnsupportedOperationException | LinkageError olderHost) {
+            nativeMode = false;
+        }
     }
 
     /**
@@ -449,7 +447,16 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     public void configure(Map<String, Object> settings) {
         // The clock and weather change without loading photos again.
         applyHud(settings);
-        applyTouch(settings);
+        // Publishing again under the same key replaces the renderer, leaving the slideshow where it was.
+        PluginHost h = host;
+        if (h != null && nativeMode
+                && (screensaverButtons != wantsButtons(settings) || swiping != wantsSwipe(settings)
+                || reviewing == todoList(settings).isEmpty())) {
+            screensaverButtons = wantsButtons(settings);
+            swiping = wantsSwipe(settings);
+            reviewing = !todoList(settings).isEmpty();
+            publishNative(h);
+        }
         Config next = new Config(settings);
         if (next.equals(config)) return;
         config = next;
@@ -458,8 +465,8 @@ public final class GooglePhotosPlugin implements KioskPlugin {
 
     @Override
     public void execute(String command, Map<String, Object> arguments) {
-        if ("next".equals(command)) showNext();
-        else if ("previous".equals(command)) showPrevious();
+        if ("next".equals(command)) controls.next();
+        else if ("previous".equals(command)) controls.previous();
         else if ("reload".equals(command)) worker.execute(() -> { loadedLinks = null; run(false, currentGeneration()); });
         else throw new IllegalArgumentException("Unknown command: " + command);
     }
