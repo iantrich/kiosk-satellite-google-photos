@@ -205,6 +205,14 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     private final Native.Screen screen = new Native.Screen();
     /** True when Kiosk Satellite draws the native screensaver, false for the HTML pages of older versions. */
     private volatile boolean nativeMode;
+    /** Whether the native screensaver was last published with previous and next buttons. */
+    private boolean screensaverButtons;
+
+    private final PhotoView.Controls controls = new PhotoView.Controls() {
+        @Override public void next() { schedule(0, true); }
+        @Override public void previous() { backRequested = true; schedule(0, true); }
+        @Override public void viewing(boolean open) { viewers = Math.max(0, viewers + (open ? 1 : -1)); update(); }
+    };
 
     public GooglePhotosPlugin() { this(new Http.Default(), new AndroidShrinker(), new AndroidDecoder()); }
 
@@ -242,19 +250,11 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         }
         // Kiosk Satellite 2026.10.35 and later draw a native view, with no page size limit. Older versions refuse it,
         // and the plugin falls back to HTML pages. Either way the mode is listed right away under the same key.
-        try {
-            host.publishScreensaverView(KEY, TITLE, new SlideshowView.Factory(screen));
-            nativeMode = true;
-        } catch (UnsupportedOperationException | LinkageError olderHost) {
-            nativeMode = false;
-        }
+        screensaverButtons = wantsButtons(settings);
+        publishNative(host);
         // Kiosk Satellite 2026.12.29 and later can also show the photos as a full-screen view with next and previous.
         try {
-            host.registerView(VIEW_KEY, new PhotoView.Factory(screen, new PhotoView.Controls() {
-                @Override public void next() { schedule(0, true); }
-                @Override public void previous() { backRequested = true; schedule(0, true); }
-                @Override public void viewing(boolean open) { viewers = Math.max(0, viewers + (open ? 1 : -1)); update(); }
-            }));
+            host.registerView(VIEW_KEY, new PhotoView.Factory(screen, controls));
         } catch (UnsupportedOperationException | LinkageError olderHost) {
             // The screensaver still works without the view.
         }
@@ -269,6 +269,32 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         });
         message("Loading photos...", null);
         configure(settings);
+    }
+
+    private static boolean wantsButtons(Map<String, Object> settings) {
+        return Boolean.TRUE.equals(settings.get("screensaverButtons"));
+    }
+
+    /**
+     * Publishes the native screensaver, with buttons if chosen. A Kiosk Satellite without touch screensavers gets the
+     * plain one, and one without native screensavers is left to the HTML pages.
+     */
+    private void publishNative(PluginHost host) {
+        if (screensaverButtons) {
+            try {
+                host.publishScreensaverView(KEY, TITLE, new PhotoView.Screensaver(screen, controls), true);
+                nativeMode = true;
+                return;
+            } catch (UnsupportedOperationException | LinkageError olderHost) {
+                host.log("Screensaver buttons need a newer Kiosk Satellite");
+            }
+        }
+        try {
+            host.publishScreensaverView(KEY, TITLE, new SlideshowView.Factory(screen));
+            nativeMode = true;
+        } catch (UnsupportedOperationException | LinkageError olderHost) {
+            nativeMode = false;
+        }
     }
 
     /** The screen size, read again each time the screensaver starts since the kiosk may have been turned. */
@@ -292,6 +318,12 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     public void configure(Map<String, Object> settings) {
         // The clock and weather change without loading photos again.
         applyHud(settings);
+        // Publishing again under the same key replaces the renderer, leaving the slideshow where it was.
+        PluginHost h = host;
+        if (h != null && nativeMode && screensaverButtons != wantsButtons(settings)) {
+            screensaverButtons = !screensaverButtons;
+            publishNative(h);
+        }
         Config next = new Config(settings);
         if (next.equals(config)) return;
         config = next;

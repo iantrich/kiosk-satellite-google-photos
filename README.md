@@ -101,6 +101,7 @@ The weather needs Kiosk Satellite to be connected to Home Assistant. If the enti
 | Setting | What it does |
 | --- | --- |
 | Show date taken | **Off**, **Month and year** or **Full date**, in the bottom right corner |
+| Buttons on the screensaver | Previous and next buttons at the sides of the screensaver, and swipe left or right to change photos. With this on, **double tap** closes the screensaver and a single tap does not, so two quick presses of a button may close it too. Off by default. Needs a Kiosk Satellite version with touch screensavers |
 | Maximum photo size | Caps the download size at 1280, 1920 or 2560 pixels on the long side |
 | When a photo is too large | Only for Kiosk Satellite versions before 2026.10.35, see below. **Reduce resolution (keep quality)** or **Reduce quality (keep resolution)** |
 
@@ -134,7 +135,7 @@ On Kiosk Satellite 2026.10.35 and later, the plugin draws the screensaver native
 
 ## Photo Viewer view
 
-On Kiosk Satellite 2026.12.29 or later the plugin also adds a full-screen **Photo Viewer** view. It shows the same slideshow, clock, weather and date as the screensaver, with a previous button at the left edge and a next button at the right edge, both halfway down the screen. Place it under **Settings > Navigation**, add it as a Quick Controls tile, or open it with `ks://view/google-photos-screensaver/photo-viewer`. Allow it per role under **Users & Roles** if needed.
+On Kiosk Satellite 2026.12.29 or later the plugin also adds a full-screen **Photo Viewer** view. It shows the same slideshow, clock, weather and date as the screensaver, with a previous button at the left edge and a next button at the right edge, both halfway down the screen. You can also swipe left for the next photo and right for the previous one; in Compass navigation, swipe from the side edge of the screen to leave the view. Place it under **Settings > Navigation**, add it as a Quick Controls tile, or open it with `ks://view/google-photos-screensaver/photo-viewer`. Allow it per role under **Users & Roles** if needed.
 
 The slideshow keeps advancing on its own while the viewer is open. Previous steps back through the last 30 photos shown, and Next steps forward through them again before picking a new one. A `previous` command is also available for automations, next to `next`.
 
