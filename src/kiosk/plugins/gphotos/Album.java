@@ -36,12 +36,23 @@ final class Album {
         final int width;
         final int height;
         final long taken;
+        /** A Google Photos video, whose url gives its still frame. */
+        final boolean video;
 
         Photo(String id, String url, int width, int height, long taken) {
             this(Source.GOOGLE, id, url, "", width, height, taken);
         }
 
+        Photo(String id, String url, int width, int height, long taken, boolean video) {
+            this(Source.GOOGLE, id, url, "", width, height, taken, video);
+        }
+
         Photo(Source source, String id, String url, String asset, int width, int height, long taken) {
+            this(source, id, url, asset, width, height, taken, false);
+        }
+
+        private Photo(Source source, String id, String url, String asset, int width, int height, long taken, boolean video) {
+            this.video = video;
             this.source = source;
             this.id = id;
             this.url = url;
@@ -105,7 +116,10 @@ final class Album {
     }
 
     /** Every photo in the album, in album order. */
-    List<Photo> load(String link) throws IOException {
+    List<Photo> load(String link) throws IOException { return load(link, false); }
+
+    /** Every photo in the album, and with videos every video too, in album order. */
+    List<Photo> load(String link, boolean videos) throws IOException {
         validate(link);
         Http.Response page = http.request(link, null, MAX_PAGE_BYTES);
         if (page.url.contains("consent.google.") || page.url.contains("accounts.google.")) {
@@ -128,7 +142,7 @@ final class Album {
                 for (int pageNumber = 0; pageNumber < MAX_PAGES; pageNumber++) {
                     if (Thread.currentThread().isInterrupted()) throw new IOException("Interrupted");
                     String[] next = new String[1];
-                    int added = collect(rpcPage(albumId, key, token, next), photos);
+                    int added = collect(rpcPage(albumId, key, token, next), photos, videos);
                     token = next[0];
                     if (token == null || token.isEmpty() || added == 0) break;
                 }
@@ -137,7 +151,7 @@ final class Album {
             }
         }
         // The page itself carries the first batch, which covers small albums if paging changes.
-        if (photos.isEmpty()) collect(html, photos);
+        if (photos.isEmpty()) collect(html, photos, videos);
         if (photos.isEmpty()) {
             if (pagingError != null) throw pagingError;
             throw new IOException("No photos found. Check that the link opens the album in a private browser window");
@@ -183,7 +197,9 @@ final class Album {
     }
 
     /** Adds the media items found in text. Returns how many were new. */
-    static int collect(String text, Map<String, Photo> photos) {
+    static int collect(String text, Map<String, Photo> photos) { return collect(text, photos, false); }
+
+    static int collect(String text, Map<String, Photo> photos, boolean videos) {
         int added = 0;
         Matcher matcher = ITEM.matcher(text);
         while (matcher.find()) {
@@ -191,10 +207,11 @@ final class Album {
             String url = matcher.group(2);
             // Profile pictures live under /a/. Album media is under /pw/ or the older bare path.
             if (url.startsWith("https://lh3.googleusercontent.com/a/") || photos.containsKey(id)) continue;
-            // A video's address only gives a still frame with a play button, so videos are skipped.
-            if (isVideo(text, matcher.start())) continue;
+            // A video's address gives a still frame, so videos are skipped unless they are to be played.
+            boolean video = isVideo(text, matcher.start());
+            if (video && !videos) continue;
             long taken = matcher.group(5) == null ? 0 : Long.parseLong(matcher.group(5));
-            photos.put(id, new Photo(id, url, parse(matcher.group(3)), parse(matcher.group(4)), taken));
+            photos.put(id, new Photo(id, url, parse(matcher.group(3)), parse(matcher.group(4)), taken, video));
             added++;
         }
         return added;
@@ -232,7 +249,9 @@ final class Album {
      * keeps Google's default encoding. Otherwise it asks for that quality, 1 to 100.
      */
     static String sized(Photo photo, int width, int height, int quality) {
-        return photo.url + "=w" + Math.max(1, width) + "-h" + Math.max(1, height) + "-rw" + (quality > 0 ? "-l" + quality : "");
+        return photo.url + "=w" + Math.max(1, width) + "-h" + Math.max(1, height) + "-rw" + (quality > 0 ? "-l" + quality : "")
+            // Without -no, a video's still frame has a play button drawn on it.
+            + (photo.video ? "-no" : "");
     }
 
     private static int parse(String digits) {

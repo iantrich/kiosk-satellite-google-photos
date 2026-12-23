@@ -156,6 +156,16 @@ final class Native {
         int height() { return height; }
 
         void onResize(Runnable listener) { resizeListener = listener; }
+
+        private volatile java.util.function.Consumer<String> noteListener;
+
+        /** Where views report problems, such as a video that will not play. */
+        void onNote(java.util.function.Consumer<String> listener) { noteListener = listener; }
+
+        void note(String message) {
+            java.util.function.Consumer<String> listener = noteListener;
+            if (listener != null) listener.accept(message);
+        }
         private volatile Hud hud = Hud.NONE;
 
         void show(Scene next) {

@@ -29,9 +29,8 @@ final class PhotoView extends FrameLayout {
 
     PhotoView(Context context, KsTheme theme, Native.Screen screen, Controls controls) {
         super(context);
-        slideshow = Factory.open(context, theme, screen);
-        addView(slideshow, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        Swipes.attach(this, context, theme, controls::next, controls::previous);
+        slideshow = SlideshowView.Factory.add(this, context, theme, screen);
+        Swipes.attach(slideshow, context, theme, controls::next, controls::previous);
     }
 
     /** Called when the view becomes visible or leaves, so the plugin knows whether a viewer is open. */
@@ -50,10 +49,6 @@ final class PhotoView extends FrameLayout {
         Factory(Native.Screen screen, Controls controls) {
             this.screen = screen;
             this.controls = controls;
-        }
-
-        static SlideshowView open(Context context, KsTheme theme, Native.Screen screen) {
-            return SlideshowView.Factory.open(context, theme, screen);
         }
 
         @Override public View create(Context context, KsTheme theme, KsViewContext viewContext) {

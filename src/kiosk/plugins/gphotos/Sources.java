@@ -92,7 +92,10 @@ final class Sources {
             + "Amazon Photos, Flickr, Nextcloud or Synology Photos";
     }
 
-    List<Album.Photo> load(String link) throws IOException {
+    List<Album.Photo> load(String link) throws IOException { return load(link, false); }
+
+    /** With videos, Google Photos videos are included. Other services' videos are still skipped. */
+    List<Album.Photo> load(String link, boolean videos) throws IOException {
         switch (sourceOf(link)) {
             case ONEDRIVE: return oneDrive.load(link);
             case ICLOUD: return iCloud.load(link);
@@ -101,7 +104,7 @@ final class Sources {
             case AMAZON: return amazon.load(link);
             case FLICKR: return flickr.load(link);
             case SYNOLOGY: return synology.load(link);
-            default: return google.load(link);
+            default: return google.load(link, videos);
         }
     }
 

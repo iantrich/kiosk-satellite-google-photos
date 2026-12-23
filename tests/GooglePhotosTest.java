@@ -234,6 +234,12 @@ public final class GooglePhotosTest {
         Album.collect("[[" + video + "," + motion + "," + still + "]]", mixed);
         check(mixed.keySet().equals(new java.util.LinkedHashSet<>(Arrays.asList("AF1QipMotionOne0000000", "AF1QipStillOne00000000"))),
             "Video skipped, motion and still photos kept: " + mixed.keySet());
+        Map<String, Album.Photo> all = new LinkedHashMap<>();
+        Album.collect("[[" + video + "," + still + "]]", all, true);
+        Album.Photo played = all.get("AF1QipVideoOne00000000"), plain = all.get("AF1QipStillOne00000000");
+        check(played != null && played.video && !plain.video, "Videos are kept and marked when they are to be played");
+        check(Album.sized(played, 640, 480, 0).endsWith("=w640-h480-rw-no"), "A video's still frame has no play button");
+        check(!Pairs.shaped(played, true), "Videos show alone, not paired");
         // A video key in the next item does not mark the one before it.
         Map<String, Album.Photo> neighbours = new LinkedHashMap<>();
         Album.collect("[[" + still + "," + video + "]]", neighbours);

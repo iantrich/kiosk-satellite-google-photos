@@ -132,6 +132,10 @@ On Kiosk Satellite 2026.10.35 and later, the plugin draws the screensaver native
 
   Links are stored only in the plugin's settings on the kiosk.
 
+## Videos
+
+Turn on **Play videos** to play the videos in Google Photos albums, without sound. Each shows its first frame while fading in, then plays, looping until its time is up, so videos longer than **Time per photo** are cut off. Videos from other services are still skipped. Off by default. Needs Kiosk Satellite 2026.10.35 or later.
+
 ## Swiping on the screensaver
 
 Turn on **Swipe to change photos** to swipe the screensaver left for the next photo and right for the one before. A single tap then no longer closes the screensaver: double tap instead. Two swipes started within 0.4 seconds of each other also count as a double tap. Off by default.
