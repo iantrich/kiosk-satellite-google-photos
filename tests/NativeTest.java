@@ -173,6 +173,9 @@ public final class NativeTest {
         Album.Photo marked = first.picture.photo;
         plugin.thumbsDown(marked);
         plugin.thumbsDown(marked);
+        Native.Screen screen = screenOf(host.factory);
+        check(screen.feedback(marked.id).state == Native.Feedback.State.ADDED, "The button shows it was added");
+        check(view.last().current.picture.photo.id.equals(marked.id), "The photo stays long enough to see that");
         await(() -> !view.last().current.picture.photo.id.equals(marked.id), "The slideshow moves on");
         check(host.calls.size() == 1, "A double press adds one item");
         Map<String, Object> call = host.calls.get(0);
@@ -196,6 +199,7 @@ public final class NativeTest {
         plugin.thumbsDown(third);
         await(() -> host.status.contains("Could not add to the review list: disconnected"), "Says why");
         check(view.last().current.picture.photo.id.equals(third.id), "Still on screen");
+        check(screen.feedback(third.id).state == Native.Feedback.State.FAILED, "The button shows it failed");
         host.failure = null;
         plugin.thumbsDown(third);
         await(() -> !view.last().current.picture.photo.id.equals(third.id), "Trying again works");
@@ -208,6 +212,16 @@ public final class NativeTest {
         int n = 0;
         for (int i = text.indexOf(part); i >= 0; i = text.indexOf(part, i + 1)) n++;
         return n;
+    }
+
+    static void buttonAnimation() {
+        Native.Feedback failed = new Native.Feedback(Native.Feedback.State.FAILED, 1000);
+        check(ThumbsButtons.state(failed, 1100) == Native.Feedback.State.FAILED, "Failure shows");
+        check(ThumbsButtons.state(failed, 1000 + ThumbsButtons.FAILED_MS) == null, "Then the button returns");
+        check(ThumbsButtons.state(null, 0) == null, "Untouched");
+        check(ThumbsButtons.scale(Native.Feedback.State.ADDED, 200) > 1.3f, "Success pops");
+        check(ThumbsButtons.shake(Native.Feedback.State.FAILED, 500) == 0, "The shake ends");
+        check(ThumbsButtons.shake(Native.Feedback.State.ADDED, 50) == 0, "Only failures shake");
     }
 
     /** Each half of a pair has its own button. */
@@ -238,6 +252,7 @@ public final class NativeTest {
         swipeSetting();
         thumbsDown();
         pairButtons();
+        buttonAnimation();
         System.out.println("NativeTest passed");
     }
 

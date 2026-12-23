@@ -350,6 +350,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         Long last = sent.get(key);
         if (last != null && now() - last < REPEAT_MS) return;
         sent.put(key, now());
+        screen.feedback(photo.id, Native.Feedback.State.SENDING);
         addToList(c.reviewList, photo, key, true);
     }
 
@@ -373,26 +374,28 @@ public final class GooglePhotosPlugin implements KioskPlugin {
                 if (ok) added(photo);
                 else if (describe && (why.contains("description") || why.contains("support"))) {
                     addToList(list, photo, key, false);
-                } else notAdded(key, why);
+                } else notAdded(photo, key, why);
             });
         } catch (RuntimeException unavailable) {
-            notAdded(key, unavailable.getMessage());
+            notAdded(photo, key, unavailable.getMessage());
         }
     }
 
     private void added(Album.Photo photo) {
+        screen.feedback(photo.id, Native.Feedback.State.ADDED);
         ScheduledExecutorService running = worker;
         if (running == null || stopped) return;
         running.execute(() -> {
             reviewNote = "";
             Config c = config;
             if (c != null) publishStatus(c);
-            // The timer may already have moved on.
-            if (shows(shown, photo)) schedule(0, true);
+            // Leave the tick up long enough to be seen. The timer may already have moved on.
+            if (shows(shown, photo)) schedule(ThumbsButtons.ADVANCE_MS, true);
         });
     }
 
-    private void notAdded(String key, String why) {
+    private void notAdded(Album.Photo photo, String key, String why) {
+        screen.feedback(photo.id, Native.Feedback.State.FAILED);
         sent.remove(key);
         ScheduledExecutorService running = worker;
         if (running == null || stopped) return;
@@ -573,6 +576,8 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         running.execute(() -> {
             Config c = config;
             if (c == null || shown != picture || timed == picture || !active || !screenOn) return;
+            Native.Feedback feedback = screen.feedback(picture.photo.id);
+            if (ThumbsButtons.state(feedback, System.currentTimeMillis()) == Native.Feedback.State.ADDED) return;
             timed = picture;
             schedule(c.intervalMs, true);
         });

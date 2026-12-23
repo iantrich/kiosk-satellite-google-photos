@@ -108,6 +108,11 @@ final class SlideshowView extends View implements Native.Display {
         if (s != null) s.resized(width, height);
     }
 
+    @Override
+    public void feedbackChanged() {
+        postInvalidate();
+    }
+
     /** From the worker thread. */
     @Override
     public void show(Native.Scene next) {
@@ -159,20 +164,67 @@ final class SlideshowView extends View implements Native.Display {
         if (picture != null) thumbsDown.accept(picture.photo);
     }
 
-    /** A thumbs down in a dark circle. It stays put while photos fade behind it. */
+    /**
+     * A thumbs down in a dark circle. It stays put while photos fade behind it. Pressed, it dips and spins until Home
+     * Assistant answers, then pops into a green tick, or shakes with a red cross.
+     */
     private void drawThumbsButtons(Canvas canvas, int width, int height) {
         Native.Scene current = scene;
         if (current == null || current.isMessage() || width == 0 || height == 0) return;
         float size = ThumbsButtons.size(width, height);
-        Path icon = theme.iconPath("mdi:thumb-down-outline");
-        for (float[] corner : ThumbsButtons.corners(current.current, width, height)) {
-            float x = corner[0] + size / 2, y = corner[1] + size / 2;
-            markPaint.setStyle(Paint.Style.FILL);
+        float[][] corners = ThumbsButtons.corners(current.current, width, height);
+        long now = System.currentTimeMillis();
+        boolean animating = false;
+        for (int i = 0; i < corners.length; i++) {
+            Native.Picture picture = i == 0 ? current.current.picture : current.current.partner;
+            Native.Feedback feedback = screen == null ? null : screen.feedback(picture.photo.id);
+            Native.Feedback.State state = ThumbsButtons.state(feedback, now);
+            long age = state == null ? 0 : now - feedback.at;
+            float x = corners[i][0] + size / 2 + size * ThumbsButtons.shake(state, age), y = corners[i][1] + size / 2;
+            canvas.save();
+            float scale = ThumbsButtons.scale(state, age);
+            canvas.scale(scale, scale, x, y);
+            drawThumbsButton(canvas, state, age, x, y, size);
+            canvas.restore();
+            animating |= state != null;
+        }
+        if (animating && visible) postInvalidateOnAnimation();
+    }
+
+    private void drawThumbsButton(Canvas canvas, Native.Feedback.State state, long age, float x, float y, float size) {
+        markPaint.setStyle(Paint.Style.FILL);
+        if (state == Native.Feedback.State.ADDED) markPaint.setColor(0xFF2E7D32);
+        else if (state == Native.Feedback.State.FAILED) markPaint.setColor(0xFFC62828);
+        else {
             markPaint.setColor(Color.BLACK);
             markPaint.setAlpha(110);
-            canvas.drawCircle(x, y, size / 2, markPaint);
-            markPaint.setColor(Color.WHITE);
+        }
+        canvas.drawCircle(x, y, size / 2, markPaint);
+        markPaint.setColor(Color.WHITE);
+        markPaint.setStrokeWidth(size * 0.09f);
+        markPaint.setStrokeCap(Paint.Cap.ROUND);
+        markPaint.setStyle(Paint.Style.STROKE);
+        if (state == Native.Feedback.State.ADDED) {
+            // The tick draws itself: the short stroke, then the long one.
+            float drawn = (float) clamp((age - 100) / 300.0);
+            Path tick = new Path();
+            tick.moveTo(x - size * 0.22f, y);
+            float first = Math.min(1, drawn * 3);
+            tick.lineTo(x - size * (0.22f - 0.16f * first), y + size * 0.16f * first);
+            float rest = Math.max(0, (drawn * 3 - 1) / 2);
+            tick.lineTo(x - size * 0.06f + size * 0.3f * rest, y + size * (0.16f * first - 0.32f * rest));
+            if (drawn > 0) canvas.drawPath(tick, markPaint);
+        } else if (state == Native.Feedback.State.FAILED) {
+            drawCross(canvas, x, y, size);
+        } else {
+            if (state == Native.Feedback.State.SENDING) {
+                // An arc going round while Home Assistant answers.
+                rect.set(x - size * 0.43f, y - size * 0.43f, x + size * 0.43f, y + size * 0.43f);
+                canvas.drawArc(rect, age % 900 * 0.4f, 100, false, markPaint);
+            }
+            markPaint.setStyle(Paint.Style.FILL);
             markPaint.setAlpha(220);
+            Path icon = theme.iconPath("mdi:thumb-down-outline");
             if (icon != null) {
                 canvas.save();
                 canvas.translate(x - size * 0.3f, y - size * 0.3f);
@@ -180,12 +232,16 @@ final class SlideshowView extends View implements Native.Display {
                 canvas.drawPath(icon, markPaint);
                 canvas.restore();
             } else {
-                markPaint.setStrokeWidth(size * 0.08f);
                 markPaint.setStyle(Paint.Style.STROKE);
-                canvas.drawLine(x - size * 0.18f, y - size * 0.18f, x + size * 0.18f, y + size * 0.18f, markPaint);
-                canvas.drawLine(x - size * 0.18f, y + size * 0.18f, x + size * 0.18f, y - size * 0.18f, markPaint);
+                drawCross(canvas, x, y, size);
             }
         }
+        markPaint.setStrokeCap(Paint.Cap.BUTT);
+    }
+
+    private void drawCross(Canvas canvas, float x, float y, float size) {
+        canvas.drawLine(x - size * 0.18f, y - size * 0.18f, x + size * 0.18f, y + size * 0.18f, markPaint);
+        canvas.drawLine(x - size * 0.18f, y + size * 0.18f, x + size * 0.18f, y - size * 0.18f, markPaint);
     }
 
     private void draw(Canvas canvas, Native.Scene current) {
