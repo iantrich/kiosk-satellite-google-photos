@@ -108,6 +108,11 @@ final class SlideshowView extends View implements Native.Display {
         if (s != null) s.resized(width, height);
     }
 
+    @Override
+    public void feedbackChanged() {
+        postInvalidate();
+    }
+
     /** From the worker thread. */
     @Override
     public void show(Native.Scene next) {
@@ -137,6 +142,7 @@ final class SlideshowView extends View implements Native.Display {
         try {
             draw(canvas, scene);
             drawHud(canvas, getWidth(), getHeight());
+            drawThumbsButtons(canvas, getWidth(), getHeight());
         } catch (RuntimeException failure) {
             canvas.drawColor(Color.BLACK);
             if (!failed) {
@@ -144,6 +150,98 @@ final class SlideshowView extends View implements Native.Display {
                 android.util.Log.w("SharedAlbumScreensaver", "Could not draw the slide", failure);
             }
         }
+    }
+
+    /** From the main thread. Calls thumbsDown with the photo whose thumbs down button is at x, y, if any. */
+    void tap(float x, float y, java.util.function.Consumer<Album.Photo> thumbsDown) {
+        Native.Scene current = scene;
+        if (current == null || current.isMessage()) return;
+        Native.Layer layer = current.current;
+        // Early in a crossfade the photo on its way out is still the one being looked at.
+        if (current.previous != null && current.style.fadeSeconds > 0
+            && System.currentTimeMillis() - current.fadeStart < current.style.fadeSeconds * 500) layer = current.previous;
+        Native.Picture picture = ThumbsButtons.hit(layer, x, y, getWidth(), getHeight());
+        if (picture != null) thumbsDown.accept(picture.photo);
+    }
+
+    /**
+     * A thumbs down in a dark circle. It stays put while photos fade behind it. Pressed, it dips and spins until Home
+     * Assistant answers, then pops into a green tick, or shakes with a red cross.
+     */
+    private void drawThumbsButtons(Canvas canvas, int width, int height) {
+        Native.Scene current = scene;
+        if (current == null || current.isMessage() || width == 0 || height == 0) return;
+        float size = ThumbsButtons.size(width, height);
+        float[][] corners = ThumbsButtons.corners(current.current, width, height);
+        long now = System.currentTimeMillis();
+        boolean animating = false;
+        for (int i = 0; i < corners.length; i++) {
+            Native.Picture picture = i == 0 ? current.current.picture : current.current.partner;
+            Native.Feedback feedback = screen == null ? null : screen.feedback(picture.photo.id);
+            Native.Feedback.State state = ThumbsButtons.state(feedback, now);
+            long age = state == null ? 0 : now - feedback.at;
+            float x = corners[i][0] + size / 2 + size * ThumbsButtons.shake(state, age), y = corners[i][1] + size / 2;
+            canvas.save();
+            float scale = ThumbsButtons.scale(state, age);
+            canvas.scale(scale, scale, x, y);
+            drawThumbsButton(canvas, state, age, x, y, size);
+            canvas.restore();
+            animating |= state != null;
+        }
+        if (animating && visible) postInvalidateOnAnimation();
+    }
+
+    private void drawThumbsButton(Canvas canvas, Native.Feedback.State state, long age, float x, float y, float size) {
+        markPaint.setStyle(Paint.Style.FILL);
+        if (state == Native.Feedback.State.ADDED) markPaint.setColor(0xFF2E7D32);
+        else if (state == Native.Feedback.State.FAILED) markPaint.setColor(0xFFC62828);
+        else {
+            markPaint.setColor(Color.BLACK);
+            markPaint.setAlpha(110);
+        }
+        canvas.drawCircle(x, y, size / 2, markPaint);
+        markPaint.setColor(Color.WHITE);
+        markPaint.setStrokeWidth(size * 0.09f);
+        markPaint.setStrokeCap(Paint.Cap.ROUND);
+        markPaint.setStyle(Paint.Style.STROKE);
+        if (state == Native.Feedback.State.ADDED) {
+            // The tick draws itself: the short stroke, then the long one.
+            float drawn = (float) clamp((age - 100) / 300.0);
+            Path tick = new Path();
+            tick.moveTo(x - size * 0.22f, y);
+            float first = Math.min(1, drawn * 3);
+            tick.lineTo(x - size * (0.22f - 0.16f * first), y + size * 0.16f * first);
+            float rest = Math.max(0, (drawn * 3 - 1) / 2);
+            tick.lineTo(x - size * 0.06f + size * 0.3f * rest, y + size * (0.16f * first - 0.32f * rest));
+            if (drawn > 0) canvas.drawPath(tick, markPaint);
+        } else if (state == Native.Feedback.State.FAILED) {
+            drawCross(canvas, x, y, size);
+        } else {
+            if (state == Native.Feedback.State.SENDING) {
+                // An arc going round while Home Assistant answers.
+                rect.set(x - size * 0.43f, y - size * 0.43f, x + size * 0.43f, y + size * 0.43f);
+                canvas.drawArc(rect, age % 900 * 0.4f, 100, false, markPaint);
+            }
+            markPaint.setStyle(Paint.Style.FILL);
+            markPaint.setAlpha(220);
+            Path icon = theme.iconPath("mdi:thumb-down-outline");
+            if (icon != null) {
+                canvas.save();
+                canvas.translate(x - size * 0.3f, y - size * 0.3f);
+                canvas.scale(size * 0.6f / 24f, size * 0.6f / 24f);
+                canvas.drawPath(icon, markPaint);
+                canvas.restore();
+            } else {
+                markPaint.setStyle(Paint.Style.STROKE);
+                drawCross(canvas, x, y, size);
+            }
+        }
+        markPaint.setStrokeCap(Paint.Cap.BUTT);
+    }
+
+    private void drawCross(Canvas canvas, float x, float y, float size) {
+        canvas.drawLine(x - size * 0.18f, y - size * 0.18f, x + size * 0.18f, y + size * 0.18f, markPaint);
+        canvas.drawLine(x - size * 0.18f, y + size * 0.18f, x + size * 0.18f, y - size * 0.18f, markPaint);
     }
 
     private void draw(Canvas canvas, Native.Scene current) {
@@ -355,6 +453,10 @@ final class SlideshowView extends View implements Native.Display {
         if (current.isEmpty() || width == 0 || height == 0) return;
         float unit = Math.min(width, height) / 100f;
         float margin = 3 * unit;
+        // The clock and weather make room for the thumbs down button in the corner.
+        Native.Scene showing = scene;
+        float start = showing != null && !showing.isMessage() && showing.current.reviewable
+            ? margin + ThumbsButtons.size(width, height) + 2.5f * unit : margin;
         long now = System.currentTimeMillis();
         java.util.TimeZone zone = java.util.TimeZone.getDefault();
         java.util.Locale locale = java.util.Locale.getDefault();
@@ -370,7 +472,7 @@ final class SlideshowView extends View implements Native.Display {
         float bottom = height - margin;
         if (current.clock == 0) {
             // Weather alone sits in the corner on its own.
-            drawWeather(canvas, current, margin, bottom - 1 * unit, unit);
+            drawWeather(canvas, current, start, bottom - 1 * unit, unit);
             return;
         }
         String[] time = Hud.time(now, current.clock, zone, locale);
@@ -382,13 +484,13 @@ final class SlideshowView extends View implements Native.Display {
         timePaint.getTextBounds("0", 0, 1, bounds);
         float digits = bounds.height();
         float baseline = bottom - timePaint.descent();
-        canvas.drawText(time[0], margin, baseline, timePaint);
-        float right = margin + timePaint.measureText(time[0]);
+        canvas.drawText(time[0], start, baseline, timePaint);
+        float right = start + timePaint.measureText(time[0]);
         if (!time[1].isEmpty()) {
             canvas.drawText(time[1], right + 1 * unit, baseline, markerPaint);
             right += 1 * unit + markerPaint.measureText(time[1]);
         }
-        canvas.drawText(Hud.date(now, zone, locale), margin, baseline - digits - 1.8f * unit, datePaint);
+        canvas.drawText(Hud.date(now, zone, locale), start, baseline - digits - 1.8f * unit, datePaint);
         // Bottom aligned: the icon and the temperature stand on the same line as the digits.
         if (current.hasWeather()) drawWeather(canvas, current, right + 3 * unit, baseline, unit);
         if (tickAt <= now) {
@@ -459,18 +561,23 @@ final class SlideshowView extends View implements Native.Display {
         private final Native.Screen screen;
 
         private final Runnable next, previous;
+        private final java.util.function.Consumer<Album.Photo> thumbsDown;
 
-        /** The screensaver. next and previous run on swipes, which only reach a renderer published with touch. */
-        Factory(Native.Screen screen, Runnable next, Runnable previous) {
+        /**
+         * The screensaver. next and previous run on swipes and thumbsDown on a tap of a thumbs down button, which only reach
+         * a renderer published with touch.
+         */
+        Factory(Native.Screen screen, Runnable next, Runnable previous, java.util.function.Consumer<Album.Photo> thumbsDown) {
             this.screen = screen;
             this.next = next;
             this.previous = previous;
+            this.thumbsDown = thumbsDown;
         }
 
         @Override public View create(Context context, KsTheme theme) {
             FrameLayout frame = new FrameLayout(context);
             SlideshowView view = add(frame, context, theme, screen);
-            Swipes.attach(view, context, theme, next, previous);
+            Swipes.attach(view, context, theme, next, previous, (x, y) -> view.tap(x, y, thumbsDown));
             return frame;
         }
 

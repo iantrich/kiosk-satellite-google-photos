@@ -46,6 +46,9 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     static final String PAIR_RANDOM = "Random";
     static final String VIEW_KEY = "photo-viewer";
     static final String SWIPE = "swipeScreensaver";
+    static final String REVIEW_LIST = "reviewList";
+    /** A second tap on the same photo within this long is taken as the same thumbs down. */
+    private static final long REPEAT_MS = 10_000L;
     static final String CLOCK_12 = "12 hour";
     static final String CLOCK_24 = "24 hour";
     private static final String ENTITY_EVENT = "ks.ha.entity.";
@@ -57,6 +60,8 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         final long refreshMs;
         /** Play Google Photos videos, muted. Native renderer only. */
         final boolean videos;
+        /** The Home Assistant to-do list a thumbs down adds to, or empty for no button. Native renderer only. */
+        final String reviewList;
         /** Show only photos whose orientation matches the screen's. */
         final boolean matchOrientation;
         final long intervalMs;
@@ -87,6 +92,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
             links = String.join(" ", Album.links(string(settings.get("albumLinks"), "")));
             refreshMs = Math.round(number(settings.get("refreshHours"), 6, 1, 168) * 60 * MINUTE);
             videos = Boolean.TRUE.equals(settings.get("playVideos"));
+            reviewList = todoList(settings);
             matchOrientation = Boolean.TRUE.equals(settings.get("matchOrientation"));
             intervalMs = Math.round(number(settings.get("interval"), 30, 5, 3600) * 1000);
             Object order = settings.get("order");
@@ -121,7 +127,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         }
 
         private String key() {
-            return links + "|" + videos + "|" + refreshMs + "|" + matchOrientation + "|" + intervalMs + "|" + shuffle + "|" + monthWeight + "|" + fadeSeconds + "|" + zoom + "|"
+            return links + "|" + videos + "|" + reviewList + "|" + refreshMs + "|" + matchOrientation + "|" + intervalMs + "|" + shuffle + "|" + monthWeight + "|" + fadeSeconds + "|" + zoom + "|"
                 + zoomAmount + "|" + focusY + "|" + background + "|" + pairByDate + "|" + divider + "|" + date + "|" + sizing();
         }
 
@@ -212,14 +218,21 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     private final Native.Screen screen = new Native.Screen();
     /** True when Kiosk Satellite draws the native screensaver, false for the HTML pages of older versions. */
     private volatile boolean nativeMode;
+    /** When each photo was last sent to the review list. */
+    private final Map<String, Long> sent = new java.util.concurrent.ConcurrentHashMap<>();
+    /** Why the last thumbs down did not reach the list, or empty. */
+    private volatile String reviewNote = "";
     /** Whether the native screensaver was last published with swipes. */
     private boolean swiping;
     /** Whether the native screensaver was last published with previous and next buttons. */
     private boolean screensaverButtons;
+    /** Whether it was last published with thumbs down buttons. */
+    private boolean reviewing;
 
     private final PhotoView.Controls controls = new PhotoView.Controls() {
         @Override public void next() { schedule(0, true); }
         @Override public void previous() { backRequested = true; schedule(0, true); }
+        @Override public void thumbsDown(Album.Photo photo) { GooglePhotosPlugin.this.thumbsDown(photo); }
         @Override public void viewing(boolean open) { viewers = Math.max(0, viewers + (open ? 1 : -1)); update(); }
     };
 
@@ -261,6 +274,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         // and the plugin falls back to HTML pages. Either way the mode is listed right away under the same key.
         screensaverButtons = wantsButtons(settings);
         swiping = wantsSwipe(settings);
+        reviewing = !todoList(settings).isEmpty();
         publishNative(host);
         // Kiosk Satellite 2026.12.29 and later can also show the photos as a full-screen view.
         try {
@@ -283,6 +297,11 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         configure(settings);
     }
 
+    private static String todoList(Map<String, Object> settings) {
+        String id = entityId(settings.get(REVIEW_LIST));
+        return id.startsWith("todo.") ? id : "";
+    }
+
     private static boolean wantsButtons(Map<String, Object> settings) {
         return Boolean.TRUE.equals(settings.get("screensaverButtons"));
     }
@@ -292,28 +311,112 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     }
 
     /**
-     * Publishes the native screensaver: with buttons and swipes, with swipes alone, or plain, as chosen. The first two
-     * keep their touches, so Kiosk Satellite closes them on a double tap. One without touch screensavers gets the plain
+     * Publishes the native screensaver with whatever of buttons, swipes and thumbs down is chosen. With any of them it
+     * keeps its touches, so Kiosk Satellite closes it on a double tap. One without touch screensavers gets the plain
      * one, and one without native screensavers is left to the HTML pages.
      */
     private void publishNative(PluginHost host) {
-        if (screensaverButtons || swiping) {
+        SlideshowView.Factory plain = new SlideshowView.Factory(screen,
+                () -> { if (swiping) controls.next(); }, () -> { if (swiping) controls.previous(); }, this::thumbsDown);
+        if (screensaverButtons || swiping || reviewing) {
             try {
                 host.publishScreensaverView(KEY, TITLE, screensaverButtons
                         ? new PhotoView.Screensaver(screen, controls)
-                        : new SlideshowView.Factory(screen, controls::next, controls::previous), true);
+                        : plain, true);
                 nativeMode = true;
                 return;
             } catch (UnsupportedOperationException | LinkageError olderHost) {
-                host.log("Screensaver swipes and buttons need a newer Kiosk Satellite.");
+                host.log("Touch on the screensaver needs a newer Kiosk Satellite.");
             }
         }
         try {
-            host.publishScreensaverView(KEY, TITLE, new SlideshowView.Factory(screen, controls::next, controls::previous));
+            host.publishScreensaverView(KEY, TITLE, plain);
             nativeMode = true;
         } catch (UnsupportedOperationException | LinkageError olderHost) {
             nativeMode = false;
         }
+    }
+
+    /**
+     * Adds the photo to the Home Assistant to-do list for a later look, then moves on. The photo stays on screen if
+     * Home Assistant did not take it, so a thumbs down is never lost silently.
+     */
+    void thumbsDown(Album.Photo photo) {
+        Config c = config;
+        if (c == null || c.reviewList.isEmpty() || stopped) return;
+        String key = c.reviewList + "|" + photo.id;
+        Long last = sent.get(key);
+        if (last != null && now() - last < REPEAT_MS) return;
+        sent.put(key, now());
+        screen.feedback(photo.id, Native.Feedback.State.SENDING);
+        addToList(c.reviewList, photo, key, true);
+    }
+
+    private void addToList(String list, Album.Photo photo, String key, boolean describe) {
+        PluginHost h = host;
+        if (h == null) return;
+        String name = itemName(photo);
+        Map<String, Object> data = new java.util.LinkedHashMap<>();
+        // A list without descriptions gets the link in the name.
+        data.put("item", describe || photo.page.isEmpty() ? name : name + " " + photo.page);
+        if (describe && !photo.page.isEmpty()) data.put("description", photo.page);
+        Map<String, Object> message = new java.util.LinkedHashMap<>();
+        message.put("type", "call_service");
+        message.put("domain", "todo");
+        message.put("service", "add_item");
+        message.put("service_data", data);
+        message.put("target", Collections.singletonMap("entity_id", list));
+        try {
+            h.haCall(message, (ok, result, error) -> {
+                String why = String.valueOf(error);
+                if (ok) added(photo);
+                else if (describe && (why.contains("description") || why.contains("support"))) {
+                    addToList(list, photo, key, false);
+                } else notAdded(photo, key, why);
+            });
+        } catch (RuntimeException unavailable) {
+            notAdded(photo, key, unavailable.getMessage());
+        }
+    }
+
+    private void added(Album.Photo photo) {
+        screen.feedback(photo.id, Native.Feedback.State.ADDED);
+        ScheduledExecutorService running = worker;
+        if (running == null || stopped) return;
+        running.execute(() -> {
+            reviewNote = "";
+            Config c = config;
+            if (c != null) publishStatus(c);
+            // Leave the tick up long enough to be seen. The timer may already have moved on.
+            if (shows(shown, photo)) schedule(ThumbsButtons.ADVANCE_MS, true);
+        });
+    }
+
+    private void notAdded(Album.Photo photo, String key, String why) {
+        screen.feedback(photo.id, Native.Feedback.State.FAILED);
+        sent.remove(key);
+        ScheduledExecutorService running = worker;
+        if (running == null || stopped) return;
+        running.execute(() -> {
+            reviewNote = " Could not add to the review list: " + why;
+            Config c = config;
+            if (c != null) publishStatus(c);
+        });
+    }
+
+    /** What the to-do item is called: photo or video, and when it was taken. */
+    static String itemName(Album.Photo photo) {
+        String kind = photo.video ? "Video" : "Photo";
+        if (photo.taken <= 0) return kind + " with no date";
+        return kind + " from " + DateFormat.getDateTimeInstance(DateFormat.LONG, DateFormat.SHORT, Locale.getDefault())
+            .format(new Date(photo.taken));
+    }
+
+    /** Whether a slide holds this photo, alone or as one of a pair. */
+    private static boolean shows(Slides.Frame frame, Album.Photo photo) {
+        if (frame == null) return false;
+        if (frame instanceof Native.Pair && ((Native.Pair) frame).second.photo.id.equals(photo.id)) return true;
+        return frame.photo().id.equals(photo.id);
     }
 
     /** The screen size, read again each time the screensaver starts since the kiosk may have been turned. */
@@ -340,9 +443,11 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         // Publishing again under the same key replaces the renderer, leaving the slideshow where it was.
         PluginHost h = host;
         if (h != null && nativeMode
-                && (screensaverButtons != wantsButtons(settings) || swiping != wantsSwipe(settings))) {
+                && (screensaverButtons != wantsButtons(settings) || swiping != wantsSwipe(settings)
+                || reviewing == todoList(settings).isEmpty())) {
             screensaverButtons = wantsButtons(settings);
             swiping = wantsSwipe(settings);
+            reviewing = !todoList(settings).isEmpty();
             publishNative(h);
         }
         Config next = new Config(settings);
@@ -431,7 +536,10 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         screen.hud(hud);
         // Show what the weather is doing on the plugin's page, since nothing on the screensaver explains a gap.
         String base = albumStatus;
-        if (base != null) status(base, albumStatusError);
+        if (base != null) {
+            status(base, albumStatusError);
+            shownStatus = null;
+        }
     }
 
     /** What the plugin page says about the weather, so a missing one can be told from one not set up. Caller holds hudLock. */
@@ -475,6 +583,8 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         running.execute(() -> {
             Config c = config;
             if (c == null || shown != picture || timed == picture || !active || !screenOn) return;
+            Native.Feedback feedback = screen.feedback(picture.photo.id);
+            if (ThumbsButtons.state(feedback, System.currentTimeMillis()) == Native.Feedback.State.ADDED) return;
             timed = picture;
             schedule(c.intervalMs, true);
         });
@@ -569,7 +679,9 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         int failed = 0;
         for (String link : links) {
             try {
-                all.addAll(sources.load(link, c.videos && nativeMode));
+                List<Album.Photo> found = sources.load(link, c.videos && nativeMode);
+                for (Album.Photo photo : found) if (photo.page.isEmpty()) photo.page = link;
+                all.addAll(found);
             } catch (IOException | IllegalArgumentException error) {
                 failed++;
                 if (firstError == null) firstError = new IOException(error.getMessage(), error);
@@ -660,6 +772,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         Native.Layer layer = plainLayer(frame, start, c);
         // Only worth telling apart when videos are in the mix.
         layer.marked = c.videos && !c.date.isEmpty();
+        layer.reviewable = !c.reviewList.isEmpty();
         return layer;
     }
 
@@ -790,10 +903,20 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     /** The album status line with a note on pairs, shown again only when it changes. */
     private void publishStatus(Config c) {
         if (albumStatus == null) return;
-        String line = albumStatus + pairingNote(c);
+        String base = albumStatus;
+        boolean error = albumStatusError;
+        String line = base + pairingNote(c) + reviewNote(c);
         if (line.equals(shownStatus)) return;
         shownStatus = line;
-        status(line, albumStatusError);
+        status(line, error || !reviewNote.isEmpty());
+        // status() remembers what it showed. The notes are added afresh next time.
+        albumStatus = base;
+        albumStatusError = error;
+    }
+
+    private String reviewNote(Config c) {
+        if (c.reviewList.isEmpty()) return "";
+        return nativeMode ? reviewNote : " The thumbs down button needs Kiosk Satellite 2026.10.35 or later.";
     }
 
     /** Whether photos are being paired and, if not, why. Empty when the setting is off. */

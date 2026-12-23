@@ -29,6 +29,9 @@ final class PhotoView extends FrameLayout {
 
         void previous();
 
+        /** The thumbs down button on a photo was tapped. */
+        void thumbsDown(Album.Photo photo);
+
         /** The viewer opened or closed. The slideshow keeps running while any is open. */
         void viewing(boolean open);
     }
@@ -43,13 +46,15 @@ final class PhotoView extends FrameLayout {
     PhotoView(Context context, KsTheme theme, Native.Screen screen, Controls controls, KsViewContext host) {
         super(context);
         slideshow = SlideshowView.Factory.add(this, context, theme, screen);
-        View swipes = swipeArea(context, theme, controls);
+        View swipes = swipeArea(context, theme, controls, slideshow);
         LayoutParams area = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
         if (host != null) {
             area.leftMargin = area.rightMargin = theme.px(COMPASS_EDGE);
             host.claimTouch(swipes, true, false);
         }
         addView(swipes, area);
+        // Taps in the strips left for Compass reach the slideshow, where the thumbs down button sits.
+        tapToReview(slideshow, theme, controls);
         if (host == null) {
             addView(button(context, theme, "mdi:chevron-left", "\u2039", "Previous photo", controls::previous,
                     Gravity.START));
@@ -67,7 +72,8 @@ final class PhotoView extends FrameLayout {
     }
 
     /** An invisible layer over the photo, under the buttons, that turns a sideways swipe into a photo change. */
-    private static View swipeArea(Context context, KsTheme theme, Controls controls) {
+    private static View swipeArea(Context context, KsTheme theme, Controls controls, SlideshowView slideshow) {
+        float slop = theme.px(16);
         float shortest = theme.px(48);
         float[] start = new float[2];
         View area = new View(context);
@@ -79,10 +85,28 @@ final class PhotoView extends FrameLayout {
                 int way = swipe(event.getX() - start[0], event.getY() - start[1], shortest);
                 if (way > 0) controls.next();
                 else if (way < 0) controls.previous();
+                else if (Math.abs(event.getX() - start[0]) < slop && Math.abs(event.getY() - start[1]) < slop) {
+                    slideshow.tap(event.getX() + view.getLeft(), event.getY() + view.getTop(), controls::thumbsDown);
+                }
             }
             return true;
         });
         return area;
+    }
+
+    private static void tapToReview(SlideshowView slideshow, KsTheme theme, Controls controls) {
+        float slop = theme.px(16);
+        float[] start = new float[2];
+        slideshow.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) {
+                start[0] = event.getX();
+                start[1] = event.getY();
+            } else if (event.getActionMasked() == MotionEvent.ACTION_UP
+                    && Math.abs(event.getX() - start[0]) < slop && Math.abs(event.getY() - start[1]) < slop) {
+                slideshow.tap(event.getX(), event.getY(), controls::thumbsDown);
+            }
+            return true;
+        });
     }
 
     /** A round, translucent button over the photo, centered vertically against one side. */

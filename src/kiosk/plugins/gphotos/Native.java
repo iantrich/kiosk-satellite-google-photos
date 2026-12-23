@@ -74,6 +74,8 @@ final class Native {
         final long start;
         /** Show an icon before the caption telling a photo from a video. */
         boolean marked;
+        /** Show a thumbs down button in the lower left corner of each photo. */
+        boolean reviewable;
 
         Layer(Picture picture, Slides.Fit fit, String caption, long start) {
             this(picture, fit, caption, null, null, null, null, false, start);
@@ -127,12 +129,28 @@ final class Native {
         Picture decode(byte[] image, int maxWidth, int maxHeight, Album.Photo photo, int originX, int originY) throws IOException;
     }
 
+    /** How a thumbs down on one photo is going, and since when. */
+    static final class Feedback {
+        enum State { SENDING, ADDED, FAILED }
+
+        final State state;
+        final long at;
+
+        Feedback(State state, long at) {
+            this.state = state;
+            this.at = at;
+        }
+    }
+
     /** A view on screen that draws scenes. Called from the worker, so implementations hand over to the main thread. */
     interface Display {
         void show(Scene scene);
 
         /** The time and weather drawn over the photos. Called from the worker, like show. */
         default void hud(Hud hud) {}
+
+        /** A thumbs down button changed, so it needs drawing again. Called from any thread. */
+        default void feedbackChanged() {}
     }
 
     /** Keeps the latest scene and passes it to every view on display, including ones created later. Thread safe. */
@@ -182,6 +200,16 @@ final class Native {
             if (listener != null) listener.accept(message);
         }
         private volatile Hud hud = Hud.NONE;
+
+        private final java.util.Map<String, Feedback> feedback = new java.util.concurrent.ConcurrentHashMap<>();
+
+        void feedback(String photoId, Feedback.State state) {
+            feedback.put(photoId, new Feedback(state, System.currentTimeMillis()));
+            for (Display display : displays) display.feedbackChanged();
+        }
+
+        /** The latest on a photo's thumbs down, or null. */
+        Feedback feedback(String photoId) { return feedback.get(photoId); }
 
         void show(Scene next) {
             scene = next;

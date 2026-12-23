@@ -141,6 +141,105 @@ public final class NativeTest {
         plugin.stop();
     }
 
+    static class HaHost extends Host {
+        final List<Map<String, Object>> calls = new CopyOnWriteArrayList<>();
+        volatile String failure;
+        @Override public void haCall(Map<String, Object> message, CommandCallback callback) {
+            calls.add(message);
+            Map<?, ?> data = (Map<?, ?>) message.get("service_data");
+            String error = failure != null && (!failure.contains("description") || data.containsKey("description")) ? failure : null;
+            callback.onResult(error == null, null, error);
+        }
+    }
+
+    /** A thumbs down goes to the Home Assistant list and the slideshow moves on. */
+    static void thumbsDown() throws Exception {
+        Map<String, Object> on = settings(SHORT);
+        on.put(GooglePhotosPlugin.REVIEW_LIST, "todo.photo_review");
+        on.put("order", "Album order");
+        on.put("pairPortraits", false);
+        HaHost host = new HaHost();
+        GooglePhotosPlugin plugin = new GooglePhotosPlugin(new FakeHttp(), null, new FakeDecoder());
+        plugin.start(host, on);
+        check(host.touch, "The button needs a touch screensaver");
+        Recorder view = new Recorder();
+        screenOf(host.factory).attach(view);
+        await(() -> view.last() != null && !view.last().isMessage(), "A photo shows");
+        Native.Layer first = view.last().current;
+        check(first.reviewable, "The photo offers a thumbs down");
+        check(ThumbsButtons.hit(first, 100, 1500, 2560, 1600) == first.picture, "A tap in the lower left corner hits it");
+        check(ThumbsButtons.hit(first, 1280, 800, 2560, 1600) == null, "A tap in the middle does not");
+
+        Album.Photo marked = first.picture.photo;
+        plugin.thumbsDown(marked);
+        plugin.thumbsDown(marked);
+        Native.Screen screen = screenOf(host.factory);
+        check(screen.feedback(marked.id).state == Native.Feedback.State.ADDED, "The button shows it was added");
+        check(view.last().current.picture.photo.id.equals(marked.id), "The photo stays long enough to see that");
+        await(() -> !view.last().current.picture.photo.id.equals(marked.id), "The slideshow moves on");
+        check(host.calls.size() == 1, "A double press adds one item");
+        Map<String, Object> call = host.calls.get(0);
+        check("todo".equals(call.get("domain")) && "add_item".equals(call.get("service")), "Adds a to-do item");
+        check("todo.photo_review".equals(((Map<?, ?>) call.get("target")).get("entity_id")), "To the chosen list");
+        Map<?, ?> data = (Map<?, ?>) call.get("service_data");
+        check(((String) data.get("item")).startsWith("Photo from February 3, 2001"), "Named by date");
+        check(("https://photos.google.com/share/AF1QipAlbumIdentifier0123456789/photo/" + marked.id
+            + "?key=Sharekey_0123-abc").equals(data.get("description")), "With a link to it");
+
+        // A list without descriptions gets the link in the name.
+        host.failure = "not_supported: description is not supported";
+        Album.Photo second = view.last().current.picture.photo;
+        plugin.thumbsDown(second);
+        await(() -> !view.last().current.picture.photo.id.equals(second.id), "Moves on after the retry");
+        check(((String) ((Map<?, ?>) host.calls.get(2).get("service_data")).get("item")).contains("/photo/" + second.id), "Link in the name");
+
+        // A failure keeps the photo up and says why.
+        host.failure = "disconnected: Home Assistant is not connected";
+        Album.Photo third = view.last().current.picture.photo;
+        plugin.thumbsDown(third);
+        await(() -> host.status.contains("Could not add to the review list: disconnected"), "Says why");
+        check(view.last().current.picture.photo.id.equals(third.id), "Still on screen");
+        check(screen.feedback(third.id).state == Native.Feedback.State.FAILED, "The button shows it failed");
+        host.failure = null;
+        plugin.thumbsDown(third);
+        await(() -> !view.last().current.picture.photo.id.equals(third.id), "Trying again works");
+        await(() -> !host.status.contains("Could not add"), "And clears the warning");
+        check(count(host.status, "Updated") == 1, "The status does not pile up");
+        plugin.stop();
+    }
+
+    static int count(String text, String part) {
+        int n = 0;
+        for (int i = text.indexOf(part); i >= 0; i = text.indexOf(part, i + 1)) n++;
+        return n;
+    }
+
+    static void buttonAnimation() {
+        Native.Feedback failed = new Native.Feedback(Native.Feedback.State.FAILED, 1000);
+        check(ThumbsButtons.state(failed, 1100) == Native.Feedback.State.FAILED, "Failure shows");
+        check(ThumbsButtons.state(failed, 1000 + ThumbsButtons.FAILED_MS) == null, "Then the button returns");
+        check(ThumbsButtons.state(null, 0) == null, "Untouched");
+        check(ThumbsButtons.scale(Native.Feedback.State.ADDED, 200) > 1.3f, "Success pops");
+        check(ThumbsButtons.shake(Native.Feedback.State.FAILED, 500) == 0, "The shake ends");
+        check(ThumbsButtons.shake(Native.Feedback.State.ADDED, 50) == 0, "Only failures shake");
+    }
+
+    /** Each half of a pair has its own button. */
+    static void pairButtons() {
+        Album.Photo photo = new Album.Photo("AF1QipPhotoOne00000000", LH3 + "a", 3000, 4000, 0);
+        Native.Picture left = new Native.Picture(null, null, photo, 1280, 1600, 50, 50);
+        Native.Picture right = new Native.Picture(null, null, photo, 1280, 1600, 50, 50);
+        Native.Layer side = new Native.Layer(left, Slides.Fit.FILL, "", right, Slides.Fit.FILL, "", "#FFFFFF", false, 0);
+        check(ThumbsButtons.hit(side, 100, 1500, 2560, 1600) == null, "No buttons unless asked for");
+        side.reviewable = true;
+        check(ThumbsButtons.hit(side, 100, 1500, 2560, 1600) == left, "Left photo");
+        check(ThumbsButtons.hit(side, 1380, 1500, 2560, 1600) == right, "Right photo");
+        Native.Layer stacked = new Native.Layer(left, Slides.Fit.FILL, "", right, Slides.Fit.FILL, "", "#FFFFFF", true, 0);
+        stacked.reviewable = true;
+        check(ThumbsButtons.hit(stacked, 100, 1180, 1600, 2560) == left, "Top photo");
+        check(ThumbsButtons.hit(stacked, 100, 2460, 1600, 2560) == right, "Bottom photo");
+    }
+
     public static void main(String[] args) throws Exception {
         java.util.Locale.setDefault(java.util.Locale.US);
         java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));
@@ -153,6 +252,9 @@ public final class NativeTest {
         swipes();
         screenKeepsLatestScene();
         swipeSetting();
+        thumbsDown();
+        pairButtons();
+        buttonAnimation();
         System.out.println("NativeTest passed");
     }
 

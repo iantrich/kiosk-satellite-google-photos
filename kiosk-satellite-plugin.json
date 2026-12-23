@@ -13,7 +13,8 @@
   "capabilities": [
     "screensaver",
     "view",
-    "host.read"
+    "host.read",
+    "ha"
   ],
   "views": [
     {
@@ -79,6 +80,17 @@
       "default": false,
       "group": "Timing",
       "description": "Swipe the screensaver left for the next photo and right for the one before. While this is on, double tap to close the screensaver."
+    },
+    {
+      "key": "reviewList",
+      "type": "entity",
+      "title": "Thumbs down to-do list",
+      "default": "",
+      "domains": [
+        "todo"
+      ],
+      "group": "Display",
+      "description": "Choose a Home Assistant to-do list to show a thumbs down button in the lower left corner of each photo. A tap adds the photo or video to the list, with a link to it, and moves on. The album is not changed. While this is set, double tap to close the screensaver."
     },
     {
       "key": "order",
