@@ -133,9 +133,13 @@ On Kiosk Satellite 2026.10.35 and later, the plugin draws the screensaver native
 
   Links are stored only in the plugin's settings on the kiosk.
 
+## Swiping on the screensaver
+
+Turn on **Swipe to change photos** to swipe the screensaver left for the next photo and right for the one before. A single tap then no longer closes the screensaver: double tap instead. Two swipes started within 0.4 seconds of each other also count as a double tap. Off by default.
+
 ## Photo Viewer view
 
-On Kiosk Satellite 2026.12.29 or later the plugin also adds a full-screen **Photo Viewer** view. It shows the same slideshow, clock, weather and date as the screensaver, with a previous button at the left edge and a next button at the right edge, both halfway down the screen. You can also swipe left for the next photo and right for the previous one; in Compass navigation, swipe from the side edge of the screen to leave the view. Place it under **Settings > Navigation**, add it as a Quick Controls tile, or open it with `ks://view/google-photos-screensaver/photo-viewer`. Allow it per role under **Users & Roles** if needed.
+On Kiosk Satellite 2026.12.29 or later the plugin also adds a full-screen **Photo Viewer** view. It shows the same slideshow, clock, weather and date as the screensaver. Swipe left for the next photo and right for the one before; in Compass navigation, swipe from the side edge of the screen to leave the view. Place it under **Settings > Navigation**, add it as a Quick Controls tile, or open it with `ks://view/google-photos-screensaver/photo-viewer`. Allow it per role under **Users & Roles** if needed.
 
 The slideshow keeps advancing on its own while the viewer is open. Previous steps back through the last 30 photos shown, and Next steps forward through them again before picking a new one. A `previous` command is also available for automations, next to `next`.
 

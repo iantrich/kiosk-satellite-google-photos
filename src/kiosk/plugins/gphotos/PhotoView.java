@@ -18,12 +18,12 @@ import me.jxl.kiosk.plugins.OverlayFactory;
 import me.jxl.kiosk.plugins.PluginViewFactory;
 
 /**
- * The photo viewer: a full-screen Kiosk Satellite view that shows the same slideshow as the screensaver, with a
- * previous button at the left edge and a next button at the right edge, both halfway down the screen. Swiping left
- * shows the next photo and swiping right the previous one.
+ * The photo viewer: a full-screen Kiosk Satellite view that shows the same slideshow as the screensaver. Swiping left
+ * shows the next photo and swiping right the one before. The screensaver with buttons is this view too, with a previous
+ * button at the left edge and a next button at the right edge, both halfway down the screen.
  */
 final class PhotoView extends FrameLayout {
-    /** What the buttons and the view's showing and hiding ask of the plugin. All called on the main thread. */
+    /** What swipes, buttons and the view's showing and hiding ask of the plugin. All called on the main thread. */
     interface Controls {
         void next();
 
@@ -51,8 +51,11 @@ final class PhotoView extends FrameLayout {
             host.claimTouch(swipes, true, false);
         }
         addView(swipes, area);
-        addView(button(context, theme, "mdi:chevron-left", "\u2039", "Previous photo", controls::previous, Gravity.START));
-        addView(button(context, theme, "mdi:chevron-right", "\u203A", "Next photo", controls::next, Gravity.END));
+        if (host == null) {
+            addView(button(context, theme, "mdi:chevron-left", "\u2039", "Previous photo", controls::previous,
+                    Gravity.START));
+            addView(button(context, theme, "mdi:chevron-right", "\u203A", "Next photo", controls::next, Gravity.END));
+        }
     }
 
     /**
@@ -127,7 +130,7 @@ final class PhotoView extends FrameLayout {
     SlideshowView slideshow() { return slideshow; }
 
     /**
-     * The screensaver with the same buttons, for a Kiosk Satellite that passes it single taps. The screensaver's own
+     * The screensaver with buttons, for a Kiosk Satellite that passes it single taps. The screensaver's own
      * state keeps the slideshow running, so this does not count as an open viewer.
      */
     static final class Screensaver implements OverlayFactory {

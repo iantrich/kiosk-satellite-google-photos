@@ -70,6 +70,7 @@ public final class NativeTest {
     static class Host implements PluginHost {
         volatile OverlayFactory factory;
         volatile String nativeKey;
+        volatile boolean touch;
         final List<String> pages = new CopyOnWriteArrayList<>();
         volatile String status;
         volatile int reportedWidth = 2560, reportedHeight = 1600;
@@ -77,6 +78,11 @@ public final class NativeTest {
             check(GooglePhotosPlugin.KEY.equals(key) && GooglePhotosPlugin.TITLE.equals(title), "Same key and title as the HTML renderer");
             this.nativeKey = key;
             this.factory = factory;
+            this.touch = false;
+        }
+        @Override public void publishScreensaverView(String key, String title, OverlayFactory factory, boolean touch) {
+            publishScreensaverView(key, title, factory);
+            this.touch = touch;
         }
         @Override public void publishScreensaver(String key, String title, String html) { pages.add(html); }
         @Override public void subscribe(String event) {}
@@ -121,6 +127,20 @@ public final class NativeTest {
         Native.Scene last() { return scenes.isEmpty() ? null : scenes.get(scenes.size() - 1); }
     }
 
+    static void swipeSetting() throws InterruptedException {
+        Host host = new Host();
+        GooglePhotosPlugin plugin = new GooglePhotosPlugin(new FakeHttp(), null, new FakeDecoder());
+        plugin.start(host, settings(""));
+        check(!host.touch, "A single tap closes the screensaver by default");
+        Map<String, Object> swipe = settings("");
+        swipe.put(GooglePhotosPlugin.SWIPE, true);
+        plugin.configure(swipe);
+        check(host.touch, "Swiping publishes a touch screensaver");
+        plugin.configure(settings(""));
+        check(!host.touch, "Turning swiping off restores the plain screensaver");
+        plugin.stop();
+    }
+
     public static void main(String[] args) throws Exception {
         java.util.Locale.setDefault(java.util.Locale.US);
         java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));
@@ -132,6 +152,7 @@ public final class NativeTest {
         screensaverButtons();
         swipes();
         screenKeepsLatestScene();
+        swipeSetting();
         System.out.println("NativeTest passed");
     }
 
@@ -178,7 +199,11 @@ public final class NativeTest {
             plugin.stop();
         }
         // Without touch screensavers the setting leaves the plain one.
-        Host older = new Host();
+        Host older = new Host() {
+            @Override public void publishScreensaverView(String key, String title, OverlayFactory factory, boolean touch) {
+                throw new UnsupportedOperationException("publishScreensaverView");
+            }
+        };
         GooglePhotosPlugin second = new GooglePhotosPlugin(new FakeHttp(), new SourcesTest.FakeShrinker(), new FakeDecoder());
         try {
             second.start(older, on);
