@@ -646,6 +646,13 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     }
 
     private Native.Layer layer(Slides.Frame frame, long start, Config c) {
+        Native.Layer layer = plainLayer(frame, start, c);
+        // Only worth telling apart when videos are in the mix.
+        layer.marked = c.videos && !c.date.isEmpty();
+        return layer;
+    }
+
+    private Native.Layer plainLayer(Slides.Frame frame, long start, Config c) {
         if (frame instanceof Native.Pair) {
             Native.Pair pair = (Native.Pair) frame;
             return new Native.Layer(pair.first, halfFit(pair.first.photo, c), caption(pair.first.photo, c),

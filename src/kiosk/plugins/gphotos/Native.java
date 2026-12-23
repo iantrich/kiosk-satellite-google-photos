@@ -72,6 +72,8 @@ final class Native {
         /** A pair one above the other rather than side by side. */
         final boolean stacked;
         final long start;
+        /** Show an icon before the caption telling a photo from a video. */
+        boolean marked;
 
         Layer(Picture picture, Slides.Fit fit, String caption, long start) {
             this(picture, fit, caption, null, null, null, null, false, start);

@@ -32,6 +32,7 @@ final class SlideshowView extends View implements Native.Display {
     private final Paint photoPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Paint blurPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint fillPaint = new Paint();
+    private final Paint markPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint captionPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint titlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint detailPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -196,7 +197,7 @@ final class SlideshowView extends View implements Native.Display {
         canvas.drawColor(background);
         drawLayer(canvas, layer, style, background, 255, now, width, height);
         canvas.restore();
-        if (!layer.caption.isEmpty()) drawCaption(canvas, layer.caption, 255, width, height, width, height);
+        if (layer.marked || !layer.caption.isEmpty()) drawCaption(canvas, layer.caption, mark(layer, layer.picture), 255, width, height, width, height);
     }
 
     /** A photo zooms over its whole time on screen, including both fades, like the HTML renderer. */
@@ -213,7 +214,7 @@ final class SlideshowView extends View implements Native.Display {
         canvas.drawRect(0, 0, width, height, fillPaint);
         if (layer.partner == null) {
             drawPicture(canvas, layer.picture, layer.fit, style, alpha, now, layer.start, 0, 0, width, height);
-            if (!layer.caption.isEmpty()) drawCaption(canvas, layer.caption, alpha, width, height, width, height);
+            if (layer.marked || !layer.caption.isEmpty()) drawCaption(canvas, layer.caption, mark(layer, layer.picture), alpha, width, height, width, height);
             return;
         }
         // Two photos, each filling its half, with a thin line between them: side by side, or stacked.
@@ -225,15 +226,15 @@ final class SlideshowView extends View implements Native.Display {
             drawPicture(canvas, layer.picture, layer.fit, style, alpha, now, layer.start, 0, 0, width, half);
             drawPicture(canvas, layer.partner, layer.partnerFit, style, alpha, now, layer.start, 0, height - half, width, half);
             canvas.drawRect(0, half, width, height - half, fillPaint);
-            if (!layer.caption.isEmpty()) drawCaption(canvas, layer.caption, alpha, width, half, width, height);
-            if (!layer.partnerCaption.isEmpty()) drawCaption(canvas, layer.partnerCaption, alpha, width, height, width, height);
+            if (layer.marked || !layer.caption.isEmpty()) drawCaption(canvas, layer.caption, mark(layer, layer.picture), alpha, width, half, width, height);
+            if (layer.marked || !layer.partnerCaption.isEmpty()) drawCaption(canvas, layer.partnerCaption, mark(layer, layer.partner), alpha, width, height, width, height);
         } else {
             float half = (width - gap) / 2f;
             drawPicture(canvas, layer.picture, layer.fit, style, alpha, now, layer.start, 0, 0, half, height);
             drawPicture(canvas, layer.partner, layer.partnerFit, style, alpha, now, layer.start, width - half, 0, half, height);
             canvas.drawRect(half, 0, width - half, height, fillPaint);
-            if (!layer.caption.isEmpty()) drawCaption(canvas, layer.caption, alpha, half, height, width, height);
-            if (!layer.partnerCaption.isEmpty()) drawCaption(canvas, layer.partnerCaption, alpha, width, height, width, height);
+            if (layer.marked || !layer.caption.isEmpty()) drawCaption(canvas, layer.caption, mark(layer, layer.picture), alpha, half, height, width, height);
+            if (layer.marked || !layer.partnerCaption.isEmpty()) drawCaption(canvas, layer.partnerCaption, mark(layer, layer.partner), alpha, width, height, width, height);
         }
     }
 
@@ -289,13 +290,59 @@ final class SlideshowView extends View implements Native.Display {
      * Bottom right of the area ending at right and bottom, like the HTML renderer: 2.6% of the screen's short side, 3%
      * in from the edges, with a soft shadow.
      */
-    private void drawCaption(Canvas canvas, String caption, int alpha, float right, float bottom, int width, int height) {
+    private void drawCaption(Canvas canvas, String caption, Mark mark, int alpha, float right, float bottom,
+                             int width, int height) {
         float unit = Math.min(width, height) / 100f;
         captionPaint.setTextSize(2.6f * unit);
         captionPaint.setShadowLayer(1.5f * unit, 0, 0, Color.BLACK);
         captionPaint.setAlpha((int) (alpha * 0.85f));
         float textWidth = captionPaint.measureText(caption);
-        canvas.drawText(caption, right - 3 * unit - textWidth, bottom - 3 * unit - captionPaint.descent(), captionPaint);
+        float baseline = bottom - 3 * unit - captionPaint.descent();
+        float left = right - 3 * unit - textWidth;
+        canvas.drawText(caption, left, baseline, captionPaint);
+        if (mark == Mark.NONE) return;
+        float size = 2.4f * unit;
+        float x = left - size - (caption.isEmpty() ? 0 : unit);
+        // A dark copy underneath stands in for the text's shadow, which shapes only get from Android 9.
+        drawMark(canvas, mark, x + 0.15f * unit, baseline - size + 0.15f * unit, size, Color.BLACK, alpha / 2);
+        drawMark(canvas, mark, x, baseline - size, size, Color.WHITE, (int) (alpha * 0.85f));
+    }
+
+    private enum Mark { NONE, PHOTO, VIDEO }
+
+    private static Mark mark(Native.Layer layer, Native.Picture picture) {
+        if (!layer.marked) return Mark.NONE;
+        return picture.photo.video ? Mark.VIDEO : Mark.PHOTO;
+    }
+
+    /** A framed landscape for a photo, or a movie camera for a video, in a square of the given size. */
+    private void drawMark(Canvas canvas, Mark mark, float left, float top, float size, int color, int alpha) {
+        markPaint.setColor(color);
+        markPaint.setAlpha(alpha);
+        Path path = new Path();
+        if (mark == Mark.VIDEO) {
+            markPaint.setStyle(Paint.Style.FILL);
+            canvas.drawRoundRect(left, top + size * 0.2f, left + size * 0.66f, top + size * 0.8f,
+                size * 0.08f, size * 0.08f, markPaint);
+            path.moveTo(left + size * 0.66f, top + size * 0.5f);
+            path.lineTo(left + size, top + size * 0.22f);
+            path.lineTo(left + size, top + size * 0.78f);
+            path.close();
+            canvas.drawPath(path, markPaint);
+            return;
+        }
+        markPaint.setStyle(Paint.Style.STROKE);
+        markPaint.setStrokeWidth(size * 0.09f);
+        canvas.drawRoundRect(left + size * 0.05f, top + size * 0.12f, left + size * 0.95f, top + size * 0.88f,
+            size * 0.1f, size * 0.1f, markPaint);
+        markPaint.setStyle(Paint.Style.FILL);
+        path.moveTo(left + size * 0.18f, top + size * 0.74f);
+        path.lineTo(left + size * 0.4f, top + size * 0.45f);
+        path.lineTo(left + size * 0.55f, top + size * 0.62f);
+        path.lineTo(left + size * 0.66f, top + size * 0.52f);
+        path.lineTo(left + size * 0.82f, top + size * 0.74f);
+        path.close();
+        canvas.drawPath(path, markPaint);
     }
 
     /**
