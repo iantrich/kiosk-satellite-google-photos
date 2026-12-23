@@ -137,11 +137,53 @@ final class SlideshowView extends View implements Native.Display {
         try {
             draw(canvas, scene);
             drawHud(canvas, getWidth(), getHeight());
+            drawThumbsButtons(canvas, getWidth(), getHeight());
         } catch (RuntimeException failure) {
             canvas.drawColor(Color.BLACK);
             if (!failed) {
                 failed = true;
                 android.util.Log.w("SharedAlbumScreensaver", "Could not draw the slide", failure);
+            }
+        }
+    }
+
+    /** From the main thread. Calls thumbsDown with the photo whose thumbs down button is at x, y, if any. */
+    void tap(float x, float y, java.util.function.Consumer<Album.Photo> thumbsDown) {
+        Native.Scene current = scene;
+        if (current == null || current.isMessage()) return;
+        Native.Layer layer = current.current;
+        // Early in a crossfade the photo on its way out is still the one being looked at.
+        if (current.previous != null && current.style.fadeSeconds > 0
+            && System.currentTimeMillis() - current.fadeStart < current.style.fadeSeconds * 500) layer = current.previous;
+        Native.Picture picture = ThumbsButtons.hit(layer, x, y, getWidth(), getHeight());
+        if (picture != null) thumbsDown.accept(picture.photo);
+    }
+
+    /** A thumbs down in a dark circle. It stays put while photos fade behind it. */
+    private void drawThumbsButtons(Canvas canvas, int width, int height) {
+        Native.Scene current = scene;
+        if (current == null || current.isMessage() || width == 0 || height == 0) return;
+        float size = ThumbsButtons.size(width, height);
+        Path icon = theme.iconPath("mdi:thumb-down-outline");
+        for (float[] corner : ThumbsButtons.corners(current.current, width, height)) {
+            float x = corner[0] + size / 2, y = corner[1] + size / 2;
+            markPaint.setStyle(Paint.Style.FILL);
+            markPaint.setColor(Color.BLACK);
+            markPaint.setAlpha(110);
+            canvas.drawCircle(x, y, size / 2, markPaint);
+            markPaint.setColor(Color.WHITE);
+            markPaint.setAlpha(220);
+            if (icon != null) {
+                canvas.save();
+                canvas.translate(x - size * 0.3f, y - size * 0.3f);
+                canvas.scale(size * 0.6f / 24f, size * 0.6f / 24f);
+                canvas.drawPath(icon, markPaint);
+                canvas.restore();
+            } else {
+                markPaint.setStrokeWidth(size * 0.08f);
+                markPaint.setStyle(Paint.Style.STROKE);
+                canvas.drawLine(x - size * 0.18f, y - size * 0.18f, x + size * 0.18f, y + size * 0.18f, markPaint);
+                canvas.drawLine(x - size * 0.18f, y + size * 0.18f, x + size * 0.18f, y - size * 0.18f, markPaint);
             }
         }
     }
@@ -355,6 +397,10 @@ final class SlideshowView extends View implements Native.Display {
         if (current.isEmpty() || width == 0 || height == 0) return;
         float unit = Math.min(width, height) / 100f;
         float margin = 3 * unit;
+        // The clock and weather make room for the thumbs down button in the corner.
+        Native.Scene showing = scene;
+        float start = showing != null && !showing.isMessage() && showing.current.reviewable
+            ? margin + ThumbsButtons.size(width, height) + 2.5f * unit : margin;
         long now = System.currentTimeMillis();
         java.util.TimeZone zone = java.util.TimeZone.getDefault();
         java.util.Locale locale = java.util.Locale.getDefault();
@@ -370,7 +416,7 @@ final class SlideshowView extends View implements Native.Display {
         float bottom = height - margin;
         if (current.clock == 0) {
             // Weather alone sits in the corner on its own.
-            drawWeather(canvas, current, margin, bottom - 1 * unit, unit);
+            drawWeather(canvas, current, start, bottom - 1 * unit, unit);
             return;
         }
         String[] time = Hud.time(now, current.clock, zone, locale);
@@ -382,13 +428,13 @@ final class SlideshowView extends View implements Native.Display {
         timePaint.getTextBounds("0", 0, 1, bounds);
         float digits = bounds.height();
         float baseline = bottom - timePaint.descent();
-        canvas.drawText(time[0], margin, baseline, timePaint);
-        float right = margin + timePaint.measureText(time[0]);
+        canvas.drawText(time[0], start, baseline, timePaint);
+        float right = start + timePaint.measureText(time[0]);
         if (!time[1].isEmpty()) {
             canvas.drawText(time[1], right + 1 * unit, baseline, markerPaint);
             right += 1 * unit + markerPaint.measureText(time[1]);
         }
-        canvas.drawText(Hud.date(now, zone, locale), margin, baseline - digits - 1.8f * unit, datePaint);
+        canvas.drawText(Hud.date(now, zone, locale), start, baseline - digits - 1.8f * unit, datePaint);
         // Bottom aligned: the icon and the temperature stand on the same line as the digits.
         if (current.hasWeather()) drawWeather(canvas, current, right + 3 * unit, baseline, unit);
         if (tickAt <= now) {
@@ -459,18 +505,23 @@ final class SlideshowView extends View implements Native.Display {
         private final Native.Screen screen;
 
         private final Runnable next, previous;
+        private final java.util.function.Consumer<Album.Photo> thumbsDown;
 
-        /** The screensaver. next and previous run on swipes, which only reach a renderer published with touch. */
-        Factory(Native.Screen screen, Runnable next, Runnable previous) {
+        /**
+         * The screensaver. next and previous run on swipes and thumbsDown on a tap of a thumbs down button, which only reach
+         * a renderer published with touch.
+         */
+        Factory(Native.Screen screen, Runnable next, Runnable previous, java.util.function.Consumer<Album.Photo> thumbsDown) {
             this.screen = screen;
             this.next = next;
             this.previous = previous;
+            this.thumbsDown = thumbsDown;
         }
 
         @Override public View create(Context context, KsTheme theme) {
             FrameLayout frame = new FrameLayout(context);
             SlideshowView view = add(frame, context, theme, screen);
-            Swipes.attach(view, context, theme, next, previous);
+            Swipes.attach(view, context, theme, next, previous, (x, y) -> view.tap(x, y, thumbsDown));
             return frame;
         }
 

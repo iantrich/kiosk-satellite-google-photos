@@ -20,6 +20,9 @@ final class PhotoView extends FrameLayout {
 
         void previous();
 
+        /** The thumbs down button on a photo was tapped. */
+        void thumbsDown(Album.Photo photo);
+
         /** The viewer opened or closed. The slideshow keeps running while any is open. */
         void viewing(boolean open);
     }
@@ -30,7 +33,8 @@ final class PhotoView extends FrameLayout {
     PhotoView(Context context, KsTheme theme, Native.Screen screen, Controls controls) {
         super(context);
         slideshow = SlideshowView.Factory.add(this, context, theme, screen);
-        Swipes.attach(slideshow, context, theme, controls::next, controls::previous);
+        Swipes.attach(slideshow, context, theme, controls::next, controls::previous,
+            (x, y) -> slideshow.tap(x, y, controls::thumbsDown));
     }
 
     /** Called when the view becomes visible or leaves, so the plugin knows whether a viewer is open. */

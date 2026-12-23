@@ -38,6 +38,8 @@ final class Album {
         final long taken;
         /** A Google Photos video, whose url gives its still frame. */
         final boolean video;
+        /** A web page that opens this photo, or the album it is in when the source has no page per photo. */
+        String page = "";
 
         Photo(String id, String url, int width, int height, long taken) {
             this(Source.GOOGLE, id, url, "", width, height, taken);
@@ -157,7 +159,15 @@ final class Album {
             if (pagingError != null) throw pagingError;
             throw new IOException("No photos found. Check that the link opens the album in a private browser window");
         }
+        if (albumId != null && key != null) {
+            for (Photo photo : photos.values()) photo.page = itemPage(albumId, photo.id, key);
+        }
         return new ArrayList<>(photos.values());
+    }
+
+    /** The address Google Photos gives one item of a shared album. */
+    static String itemPage(String albumId, String id, String key) {
+        return "https://photos.google.com/share/" + albumId + "/photo/" + id + "?key=" + key;
     }
 
     /** One page from the album's paging call. Returns its decoded payload text and stores the next page token. */

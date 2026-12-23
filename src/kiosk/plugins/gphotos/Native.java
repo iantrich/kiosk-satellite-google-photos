@@ -74,6 +74,8 @@ final class Native {
         final long start;
         /** Show an icon before the caption telling a photo from a video. */
         boolean marked;
+        /** Show a thumbs down button in the lower left corner of each photo. */
+        boolean reviewable;
 
         Layer(Picture picture, Slides.Fit fit, String caption, long start) {
             this(picture, fit, caption, null, null, null, null, false, start);

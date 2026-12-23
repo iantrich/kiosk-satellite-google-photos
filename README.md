@@ -103,6 +103,7 @@ The weather needs Kiosk Satellite to be connected to Home Assistant. If the enti
 | Show date taken | **Off**, **Month and year** or **Full date**, in the bottom right corner |
 | Maximum photo size | Caps the download size at 1280, 1920 or 2560 pixels on the long side |
 | When a photo is too large | Only for Kiosk Satellite versions before 2026.10.35, see below. **Reduce resolution (keep quality)** or **Reduce quality (keep resolution)** |
+| Thumbs down to-do list | A Home Assistant to-do list. When set, each photo has a thumbs down button in its lower left corner. A tap adds the photo or video to the list, with its date and a link to it, and moves on. Nothing is hidden or deleted, so it can come round again. While this is set, double tap to close the screensaver. Needs Kiosk Satellite 2026.10.35 or later, connected to Home Assistant |
 
 ### Actions
 
@@ -128,7 +129,7 @@ On Kiosk Satellite 2026.10.35 and later, the plugin draws the screensaver native
   - Flickr: `www.flickr.com`, `api.flickr.com` and `*.staticflickr.com`
   - Nextcloud, ownCloud and Synology Photos: only the server in your link
 
-  The weather is read from Home Assistant through Kiosk Satellite's own connection, so the plugin sends nothing for it.
+  A thumbs down is sent to Home Assistant through Kiosk Satellite's own connection. The weather is read from Home Assistant through Kiosk Satellite's own connection, so the plugin sends nothing for it.
 
   Links are stored only in the plugin's settings on the kiosk.
 
