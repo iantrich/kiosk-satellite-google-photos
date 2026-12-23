@@ -82,6 +82,26 @@
       "description": "Swipe the screensaver left for the next photo and right for the one before. While this is on, double tap to close the screensaver."
     },
     {
+      "key": "showLocation",
+      "type": "boolean",
+      "title": "Show photo location",
+      "default": false,
+      "group": "Display",
+      "description": "Show where a photo was taken in the lower left corner, above the date. Google Photos only, for albums that share photo locations. Needs Kiosk Satellite 2026.10.35 or later."
+    },
+    {
+      "key": "homeCity",
+      "type": "string",
+      "title": "Home city",
+      "default": "",
+      "group": "Display",
+      "description": "Photos taken here show no location. Type it as it appears on screen, such as Springfield, IL, or just Springfield. Separate several with semicolons.",
+      "visibleWhen": {
+        "key": "showLocation",
+        "equals": true
+      }
+    },
+    {
       "key": "reviewList",
       "type": "entity",
       "title": "Thumbs down to-do list",

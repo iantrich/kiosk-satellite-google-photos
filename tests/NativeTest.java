@@ -214,6 +214,50 @@ public final class NativeTest {
         return n;
     }
 
+    static String itemInfo(String place) {
+        String name = place == null ? "null" : "[null,null,[[null,[[\"" + place + "\",null,1]]]]]";
+        String inner = "[[\"id\",\"\",\"IMG.JPG\",0,0,0,1,1,null,null,null,null,[]," + name + "]]";
+        return ")]}'\n\n[[\"wrb.fr\",\"fDcn4b\"," + Json.quote(inner) + ",null,null,null,\"generic\"]]";
+    }
+
+    static void places() throws Exception {
+        check("Paris, France".equals(Places.parse(itemInfo("Paris, France"))), "The name is read");
+        check(Places.parse(itemInfo(null)).isEmpty(), "No location");
+        check(Places.isHome("Springfield, IL", "springfield"), "City alone");
+        check(Places.isHome("Springfield, IL", "Shelbyville, IL; Springfield, IL "), "One of several");
+        check(!Places.isHome("Springfield, MO", "Springfield, IL"), "Another state");
+        check(!Places.isHome("Springfield, IL", ""), "No home set");
+    }
+
+    /** The place shows above the date away from home, and is asked for once per photo. */
+    static void location() throws Exception {
+        Map<String, Object> on = settings(SHORT);
+        on.put("order", "Album order");
+        on.put("pairPortraits", false);
+        on.put("showLocation", true);
+        Host host = new Host();
+        FakeHttp http = new FakeHttp() {
+            @Override public Response request(String url, String body, String type, Map<String, String> headers, int max) {
+                if (!url.endsWith("rpcids=fDcn4b")) return super.request(url, body, type, headers, max);
+                requests.add(url);
+                return new Response(200, url, itemInfo("Paris, France").getBytes(StandardCharsets.UTF_8));
+            }
+        };
+        GooglePhotosPlugin plugin = new GooglePhotosPlugin(http, null, new FakeDecoder());
+        plugin.start(host, on);
+        Recorder view = new Recorder();
+        screenOf(host.factory).attach(view);
+        await(() -> view.last() != null && !view.last().isMessage(), "A photo shows");
+        check("Paris, France".equals(view.last().current.place), "With its place");
+        on.put("homeCity", "Paris");
+        plugin.configure(on);
+        await(() -> !view.last().isMessage() && view.last().current.place.isEmpty(), "Hidden at home");
+        plugin.stop();
+        int asked = 0;
+        for (String url : http.requests) if (url.endsWith("rpcids=fDcn4b")) asked++;
+        check(asked == 2, "Once for the photo shown and once for the next, got " + asked);
+    }
+
     static void buttonAnimation() {
         Native.Feedback failed = new Native.Feedback(Native.Feedback.State.FAILED, 1000);
         check(ThumbsButtons.state(failed, 1100) == Native.Feedback.State.FAILED, "Failure shows");
@@ -251,6 +295,8 @@ public final class NativeTest {
         screenKeepsLatestScene();
         swipeSetting();
         thumbsDown();
+        places();
+        location();
         pairButtons();
         buttonAnimation();
         System.out.println("NativeTest passed");

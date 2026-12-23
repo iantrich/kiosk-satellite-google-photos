@@ -186,7 +186,10 @@ final class Album {
     }
 
     /** Extracts the snAcKc result string from a batchexecute response. */
-    static String rpcPayload(String body) throws IOException {
+    static String rpcPayload(String body) throws IOException { return rpcPayload(body, RPC_ID); }
+
+    /** Extracts one call's result string from a batchexecute response. */
+    static String rpcPayload(String body, String rpcId) throws IOException {
         int start = body.indexOf('[');
         if (start < 0) throw new IOException("Unexpected album paging response");
         Object parsed;
@@ -199,7 +202,7 @@ final class Album {
             for (Object entry : (List<?>) parsed) {
                 if (!(entry instanceof List)) continue;
                 List<?> call = (List<?>) entry;
-                if (call.size() > 2 && "wrb.fr".equals(call.get(0)) && RPC_ID.equals(call.get(1)) && call.get(2) instanceof String) {
+                if (call.size() > 2 && "wrb.fr".equals(call.get(0)) && rpcId.equals(call.get(1)) && call.get(2) instanceof String) {
                     return (String) call.get(2);
                 }
             }
