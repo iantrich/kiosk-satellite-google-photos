@@ -54,13 +54,16 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
         picture = next;
         format = 0;
         wanted = false;
+        // Loads while the still frame fades in, so playback can begin as soon as it has.
+        open();
     }
 
     /** Called once the slide has faded in. Does nothing when it is already under way. */
     void start() {
         if (picture == null || wanted) return;
         wanted = true;
-        open();
+        if (player == null) open();
+        else if (prepared && visible) player.start();
     }
 
     boolean playing(Native.Picture shown) { return rendering && shown == picture; }
@@ -82,7 +85,7 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
 
     void visible(boolean now) {
         visible = now;
-        if (player == null || !prepared) return;
+        if (player == null || !prepared || !wanted) return;
         if (now) player.start(); else player.pause();
     }
 
@@ -94,7 +97,7 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
     }
 
     private void open() {
-        if (picture == null || !wanted || surface == null || player != null || format >= FORMATS.length) return;
+        if (picture == null || surface == null || player != null || format >= FORMATS.length) return;
         final MediaPlayer next = new MediaPlayer();
         player = next;
         try {
@@ -105,7 +108,7 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
             next.setOnPreparedListener(ready -> {
                 if (ready != player) return;
                 prepared = true;
-                if (visible) ready.start();
+                if (wanted && visible) ready.start();
             });
             next.setOnInfoListener((source, what, extra) -> {
                 if (source == player && what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
