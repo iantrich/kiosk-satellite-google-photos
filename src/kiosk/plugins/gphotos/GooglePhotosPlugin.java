@@ -212,8 +212,16 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     private final Native.Screen screen = new Native.Screen();
     /** True when Kiosk Satellite draws the native screensaver, false for the HTML pages of older versions. */
     private volatile boolean nativeMode;
-    /** True when the screensaver was published with touch, for swipes. */
+    /** Whether the native screensaver was last published with swipes. */
     private boolean swiping;
+    /** Whether the native screensaver was last published with previous and next buttons. */
+    private boolean screensaverButtons;
+
+    private final PhotoView.Controls controls = new PhotoView.Controls() {
+        @Override public void next() { schedule(0, true); }
+        @Override public void previous() { backRequested = true; schedule(0, true); }
+        @Override public void viewing(boolean open) { viewers = Math.max(0, viewers + (open ? 1 : -1)); update(); }
+    };
 
     public GooglePhotosPlugin() { this(new Http.Default(), new AndroidShrinker(), new AndroidDecoder()); }
 
@@ -251,19 +259,12 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         }
         // Kiosk Satellite 2026.10.35 and later draw a native view, with no page size limit. Older versions refuse it,
         // and the plugin falls back to HTML pages. Either way the mode is listed right away under the same key.
+        screensaverButtons = wantsButtons(settings);
+        swiping = wantsSwipe(settings);
+        publishNative(host);
+        // Kiosk Satellite 2026.12.29 and later can also show the photos as a full-screen view.
         try {
-            publishNative(host, Boolean.TRUE.equals(settings.get(SWIPE)));
-            nativeMode = true;
-        } catch (UnsupportedOperationException | LinkageError olderHost) {
-            nativeMode = false;
-        }
-        // Kiosk Satellite 2026.12.29 and later can also show the photos as a full-screen view with next and previous.
-        try {
-            host.registerView(VIEW_KEY, new PhotoView.Factory(screen, new PhotoView.Controls() {
-                @Override public void next() { showNext(); }
-                @Override public void previous() { showPrevious(); }
-                @Override public void viewing(boolean open) { viewers = Math.max(0, viewers + (open ? 1 : -1)); update(); }
-            }));
+            host.registerView(VIEW_KEY, new PhotoView.Factory(screen, controls));
         } catch (UnsupportedOperationException | LinkageError olderHost) {
             // The screensaver still works without the view.
         }
@@ -282,34 +283,37 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         configure(settings);
     }
 
-    private void showNext() { schedule(0, true); }
-
-    private void showPrevious() { backRequested = true; schedule(0, true); }
-
-    /**
-     * With swipe, the screensaver keeps its touches, so swipes change photos and Kiosk Satellite closes it on a double
-     * tap instead of a single one. A Kiosk Satellite without touch screensavers keeps the plain one.
-     */
-    private void publishNative(PluginHost host, boolean swipe) {
-        SlideshowView.Factory factory = new SlideshowView.Factory(screen, this::showNext, this::showPrevious);
-        if (swipe) {
-            try {
-                host.publishScreensaverView(KEY, TITLE, factory, true);
-                swiping = true;
-                return;
-            } catch (UnsupportedOperationException | LinkageError olderHost) {
-                host.log("Swiping on the screensaver needs a newer Kiosk Satellite.");
-            }
-        }
-        host.publishScreensaverView(KEY, TITLE, factory);
-        swiping = false;
+    private static boolean wantsButtons(Map<String, Object> settings) {
+        return Boolean.TRUE.equals(settings.get("screensaverButtons"));
     }
 
-    /** Publishes the screensaver again when the swipe setting changes. */
-    private void applySwipe(Map<String, Object> settings) {
-        boolean swipe = Boolean.TRUE.equals(settings.get(SWIPE));
-        PluginHost h = host;
-        if (h != null && nativeMode && swipe != swiping) publishNative(h, swipe);
+    private static boolean wantsSwipe(Map<String, Object> settings) {
+        return Boolean.TRUE.equals(settings.get(SWIPE));
+    }
+
+    /**
+     * Publishes the native screensaver: with buttons and swipes, with swipes alone, or plain, as chosen. The first two
+     * keep their touches, so Kiosk Satellite closes them on a double tap. One without touch screensavers gets the plain
+     * one, and one without native screensavers is left to the HTML pages.
+     */
+    private void publishNative(PluginHost host) {
+        if (screensaverButtons || swiping) {
+            try {
+                host.publishScreensaverView(KEY, TITLE, screensaverButtons
+                        ? new PhotoView.Screensaver(screen, controls)
+                        : new SlideshowView.Factory(screen, controls::next, controls::previous), true);
+                nativeMode = true;
+                return;
+            } catch (UnsupportedOperationException | LinkageError olderHost) {
+                host.log("Screensaver swipes and buttons need a newer Kiosk Satellite.");
+            }
+        }
+        try {
+            host.publishScreensaverView(KEY, TITLE, new SlideshowView.Factory(screen, controls::next, controls::previous));
+            nativeMode = true;
+        } catch (UnsupportedOperationException | LinkageError olderHost) {
+            nativeMode = false;
+        }
     }
 
     /** The screen size, read again each time the screensaver starts since the kiosk may have been turned. */
@@ -333,7 +337,14 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     public void configure(Map<String, Object> settings) {
         // The clock and weather change without loading photos again.
         applyHud(settings);
-        applySwipe(settings);
+        // Publishing again under the same key replaces the renderer, leaving the slideshow where it was.
+        PluginHost h = host;
+        if (h != null && nativeMode
+                && (screensaverButtons != wantsButtons(settings) || swiping != wantsSwipe(settings))) {
+            screensaverButtons = wantsButtons(settings);
+            swiping = wantsSwipe(settings);
+            publishNative(h);
+        }
         Config next = new Config(settings);
         if (next.equals(config)) return;
         config = next;
@@ -342,8 +353,8 @@ public final class GooglePhotosPlugin implements KioskPlugin {
 
     @Override
     public void execute(String command, Map<String, Object> arguments) {
-        if ("next".equals(command)) showNext();
-        else if ("previous".equals(command)) showPrevious();
+        if ("next".equals(command)) controls.next();
+        else if ("previous".equals(command)) controls.previous();
         else if ("reload".equals(command)) worker.execute(() -> { loadedLinks = null; run(false, currentGeneration()); });
         else throw new IllegalArgumentException("Unknown command: " + command);
     }
