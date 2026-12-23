@@ -42,8 +42,7 @@ final class PhotoView extends FrameLayout {
     /** @param host the viewer's host, or null for the screensaver, where no swipe has to be left for Compass */
     PhotoView(Context context, KsTheme theme, Native.Screen screen, Controls controls, KsViewContext host) {
         super(context);
-        slideshow = Factory.open(context, theme, screen);
-        addView(slideshow, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        slideshow = SlideshowView.Factory.add(this, context, theme, screen);
         View swipes = swipeArea(context, theme, controls);
         LayoutParams area = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT);
         if (host != null) {
@@ -162,10 +161,6 @@ final class PhotoView extends FrameLayout {
         Factory(Native.Screen screen, Controls controls) {
             this.screen = screen;
             this.controls = controls;
-        }
-
-        static SlideshowView open(Context context, KsTheme theme, Native.Screen screen) {
-            return SlideshowView.Factory.open(context, theme, screen);
         }
 
         @Override public View create(Context context, KsTheme theme, KsViewContext viewContext) {

@@ -224,6 +224,10 @@ public final class GooglePhotosTest {
         Map<String, Album.Photo> bare = new LinkedHashMap<>();
         Album.collect("[\"AF1QipPhotoBare0000000\",[\"" + LH3 + "bare\",800,600]]", bare);
         check(bare.size() == 1 && bare.values().iterator().next().taken == 0, "Photo without a date");
+        // Some photos carry nested arrays or strings before the size array closes. Their date still counts.
+        Map<String, Album.Photo> nested = new LinkedHashMap<>();
+        Album.collect("[\"AF1QipPhotoNested00000\",[\"" + LH3 + "nested\",800,600,null,\"x]\",[[1,[2]]]],1608000000000,\"hash\"]", nested);
+        check(nested.values().iterator().next().taken == 1608000000000L, "Date after nested details");
         // Videos carry key 76647426 at the end of their item and are skipped. Motion photos (146008172) stay.
         Map<String, Album.Photo> mixed = new LinkedHashMap<>();
         String video = "[\"AF1QipVideoOne00000000\",[\"" + LH3 + "video\",1080,1920,null,null,null,null,null,[1]],1608000000000,"
@@ -234,6 +238,12 @@ public final class GooglePhotosTest {
         Album.collect("[[" + video + "," + motion + "," + still + "]]", mixed);
         check(mixed.keySet().equals(new java.util.LinkedHashSet<>(Arrays.asList("AF1QipMotionOne0000000", "AF1QipStillOne00000000"))),
             "Video skipped, motion and still photos kept: " + mixed.keySet());
+        Map<String, Album.Photo> all = new LinkedHashMap<>();
+        Album.collect("[[" + video + "," + still + "]]", all, true);
+        Album.Photo played = all.get("AF1QipVideoOne00000000"), plain = all.get("AF1QipStillOne00000000");
+        check(played != null && played.video && !plain.video, "Videos are kept and marked when they are to be played");
+        check(Album.sized(played, 640, 480, 0).endsWith("=w640-h480-rw-no"), "A video's still frame has no play button");
+        check(!Pairs.shaped(played, true), "Videos show alone, not paired");
         // A video key in the next item does not mark the one before it.
         Map<String, Album.Photo> neighbours = new LinkedHashMap<>();
         Album.collect("[[" + still + "," + video + "]]", neighbours);

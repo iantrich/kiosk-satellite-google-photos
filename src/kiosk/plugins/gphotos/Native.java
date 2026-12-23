@@ -72,6 +72,8 @@ final class Native {
         /** A pair one above the other rather than side by side. */
         final boolean stacked;
         final long start;
+        /** Show an icon before the caption telling a photo from a video. */
+        boolean marked;
 
         Layer(Picture picture, Slides.Fit fit, String caption, long start) {
             this(picture, fit, caption, null, null, null, null, false, start);
@@ -156,6 +158,29 @@ final class Native {
         int height() { return height; }
 
         void onResize(Runnable listener) { resizeListener = listener; }
+
+        private volatile java.util.function.Consumer<String> noteListener;
+
+        /** Where views report problems, such as a video that will not play. */
+        void onNote(java.util.function.Consumer<String> listener) { noteListener = listener; }
+
+        /** Videos downloaded ahead of the slides that show them. */
+        final VideoCache videos = new VideoCache();
+
+        private volatile java.util.function.Consumer<Picture> playingListener;
+
+        /** Told when a slide's video starts playing, from the main thread. */
+        void onPlaying(java.util.function.Consumer<Picture> listener) { playingListener = listener; }
+
+        void playing(Picture picture) {
+            java.util.function.Consumer<Picture> listener = playingListener;
+            if (listener != null) listener.accept(picture);
+        }
+
+        void note(String message) {
+            java.util.function.Consumer<String> listener = noteListener;
+            if (listener != null) listener.accept(message);
+        }
         private volatile Hud hud = Hud.NONE;
 
         void show(Scene next) {

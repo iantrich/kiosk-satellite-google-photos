@@ -55,6 +55,8 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     static final class Config {
         final String links;
         final long refreshMs;
+        /** Play Google Photos videos, muted. Native renderer only. */
+        final boolean videos;
         /** Show only photos whose orientation matches the screen's. */
         final boolean matchOrientation;
         final long intervalMs;
@@ -84,6 +86,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         Config(Map<String, Object> settings) {
             links = String.join(" ", Album.links(string(settings.get("albumLinks"), "")));
             refreshMs = Math.round(number(settings.get("refreshHours"), 6, 1, 168) * 60 * MINUTE);
+            videos = Boolean.TRUE.equals(settings.get("playVideos"));
             matchOrientation = Boolean.TRUE.equals(settings.get("matchOrientation"));
             intervalMs = Math.round(number(settings.get("interval"), 30, 5, 3600) * 1000);
             Object order = settings.get("order");
@@ -118,7 +121,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         }
 
         private String key() {
-            return links + "|" + refreshMs + "|" + matchOrientation + "|" + intervalMs + "|" + shuffle + "|" + monthWeight + "|" + fadeSeconds + "|" + zoom + "|"
+            return links + "|" + videos + "|" + refreshMs + "|" + matchOrientation + "|" + intervalMs + "|" + shuffle + "|" + monthWeight + "|" + fadeSeconds + "|" + zoom + "|"
                 + zoomAmount + "|" + focusY + "|" + background + "|" + pairByDate + "|" + divider + "|" + date + "|" + sizing();
         }
 
@@ -172,6 +175,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
 
     // Worker thread only.
     private String loadedLinks;
+    private boolean loadedVideos;
     private long loadedAt;
     private List<Album.Photo> photos = Collections.emptyList();
     private final List<Integer> bag = new ArrayList<>();
@@ -180,6 +184,8 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     private int position = -1;
     private String lastPhotoId;
     private Slides.Frame shown;
+    /** The video slide whose time was restarted when it began to play. */
+    private Slides.Frame timed;
     private long shownAt;
     private Album.Photo prefetchedPhoto;
     private Slides.Frame prefetched;
@@ -271,6 +277,8 @@ public final class GooglePhotosPlugin implements KioskPlugin {
                 schedule(0, false);
             }
         });
+        screen.onNote(host::log);
+        screen.onPlaying(this::videoPlaying);
         message("Loading photos...", null);
         configure(settings);
     }
@@ -460,8 +468,21 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         else schedule(0, true);
     }
 
+    /** A video gets its whole time per photo from when it starts playing, however long it took to load. */
+    private void videoPlaying(Native.Picture picture) {
+        ScheduledExecutorService running = worker;
+        if (running == null || stopped) return;
+        running.execute(() -> {
+            Config c = config;
+            if (c == null || shown != picture || timed == picture || !active || !screenOn) return;
+            timed = picture;
+            schedule(c.intervalMs, true);
+        });
+    }
+
     @Override
     public void stop() throws InterruptedException {
+        screen.videos.clear();
         stopped = true;
         ScheduledExecutorService running = worker;
         cancel();
@@ -506,7 +527,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
             }
             // Expired download addresses come back fresh with the album.
             if (sources.takeExpired()) loadedAt = 0;
-            boolean changed = !c.links.equals(loadedLinks) || photos.isEmpty();
+            boolean changed = !c.links.equals(loadedLinks) || c.videos != loadedVideos || photos.isEmpty();
             if (changed) { history.clear(); forward.clear(); load(c); }
             else if (System.currentTimeMillis() - loadedAt > c.refreshMs) refresh(c);
             // A different album, or a photo that no longer suits the screen, is replaced right away.
@@ -548,7 +569,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         int failed = 0;
         for (String link : links) {
             try {
-                all.addAll(sources.load(link));
+                all.addAll(sources.load(link, c.videos && nativeMode));
             } catch (IOException | IllegalArgumentException error) {
                 failed++;
                 if (firstError == null) firstError = new IOException(error.getMessage(), error);
@@ -557,13 +578,14 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         if (all.isEmpty()) throw firstError != null ? firstError : new IOException("No photos found");
         photos = all;
         loadedLinks = c.links;
+        loadedVideos = c.videos;
         loadedAt = System.currentTimeMillis();
         bag.clear();
         if (!c.shuffle) position = Math.max(-1, indexOf(lastPhotoId));
         if (prefetchedPhoto != null && indexOf(prefetchedPhoto.id) < 0) clearPrefetch();
         String albums = links.size() == 1 ? "1 album" : links.size() + " albums";
         String time = new SimpleDateFormat("HH:mm", Locale.getDefault()).format(new Date());
-        albumStatus = all.size() + " photos from " + albums + "." + matching(c) + " Updated " + time + "."
+        albumStatus = all.size() + " photos from " + albums + "." + undated() + matching(c) + " Updated " + time + "."
             + (failed > 0 ? " " + failed + " link" + (failed == 1 ? "" : "s") + " failed: " + firstError.getMessage() : "");
         albumStatusError = failed > 0;
         shownStatus = null;
@@ -635,6 +657,13 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     }
 
     private Native.Layer layer(Slides.Frame frame, long start, Config c) {
+        Native.Layer layer = plainLayer(frame, start, c);
+        // Only worth telling apart when videos are in the mix.
+        layer.marked = c.videos && !c.date.isEmpty();
+        return layer;
+    }
+
+    private Native.Layer plainLayer(Slides.Frame frame, long start, Config c) {
         if (frame instanceof Native.Pair) {
             Native.Pair pair = (Native.Pair) frame;
             return new Native.Layer(pair.first, halfFit(pair.first.photo, c), caption(pair.first.photo, c),
@@ -808,6 +837,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
      * The earlier photo goes on the left, or on top. If one of the pair fails to download, the other shows alone.
      */
     private Slides.Frame slide(Album.Photo first, Config c) throws IOException {
+        if (first.video) screen.videos.want(first.url);
         Album.Photo second = partner(c, first);
         if (second != null) {
             Album.Photo earlier = first, later = second;
@@ -854,6 +884,14 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         if (landscape == null || photo.width <= 0 || photo.height <= 0) return true;
         double aspect = (double) photo.width / photo.height;
         return Math.abs(aspect - 1) < SQUARE || (aspect > 1) == landscape;
+    }
+
+    /** How many photos have no date to caption them with, or empty when all have one or dates are off. */
+    private String undated() {
+        int n = 0;
+        for (Album.Photo photo : photos) if (photo.taken <= 0) n++;
+        Config c = config;
+        return n == 0 || c == null || c.date.isEmpty() ? "" : " " + n + " without a date.";
     }
 
     /** How many photos suit the screen, for the status line, or empty when the setting is off. */

@@ -2,6 +2,7 @@
 package kiosk.plugins.gphotos;
 
 import android.content.Context;
+import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
@@ -10,11 +11,15 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.RadialGradient;
 import android.graphics.RectF;
+import android.graphics.Region;
 import android.graphics.Shader;
+import android.os.Build;
 import android.text.Layout;
 import android.text.StaticLayout;
 import android.text.TextPaint;
+import android.view.TextureView;
 import android.view.View;
+import android.widget.FrameLayout;
 import me.jxl.kiosk.plugins.KsTheme;
 import me.jxl.kiosk.plugins.OverlayFactory;
 
@@ -27,6 +32,7 @@ final class SlideshowView extends View implements Native.Display {
     private final Paint photoPaint = new Paint(Paint.FILTER_BITMAP_FLAG | Paint.ANTI_ALIAS_FLAG);
     private final Paint blurPaint = new Paint(Paint.FILTER_BITMAP_FLAG);
     private final Paint fillPaint = new Paint();
+    private final Paint markPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint captionPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint titlePaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
     private final TextPaint detailPaint = new TextPaint(Paint.ANTI_ALIAS_FLAG);
@@ -44,6 +50,8 @@ final class SlideshowView extends View implements Native.Display {
     private float scrimRadius;
     private KsTheme theme;
     private Native.Scene scene;
+    /** Plays videos on a texture behind this view, which leaves a hole over them while they play. */
+    private VideoPlayer video;
     private boolean visible;
     private boolean failed;
     /** Told this view's size, so the plugin knows the real shape of the area it draws in. */
@@ -106,6 +114,7 @@ final class SlideshowView extends View implements Native.Display {
         post(() -> {
             scene = next;
             failed = false;
+            if (video != null) video.show(next.isMessage() ? null : next.current);
             invalidate();
         });
     }
@@ -115,6 +124,7 @@ final class SlideshowView extends View implements Native.Display {
         super.onWindowVisibilityChanged(visibility);
         // Animation stops while the screen is off or the screensaver is covered, and resumes where it should be.
         visible = visibility == VISIBLE;
+        if (video != null) video.visible(visible);
         if (visible) invalidate();
     }
 
@@ -149,11 +159,23 @@ final class SlideshowView extends View implements Native.Display {
         }
         Slides.Style style = current.style;
         int background = parse(style.background);
-        canvas.drawColor(background);
         long now = System.currentTimeMillis();
         double fadeMs = style.crossfade ? style.fadeSeconds * 1000 : 0;
         double shown = current.previous == null || fadeMs <= 0 ? 1 : clamp((now - current.fadeStart) / fadeMs);
         boolean animating = false;
+        // The video starts once its still frame has faded in.
+        if (video != null && current.current.picture.photo.video && current.current.partner == null) {
+            Native.Layer layer = current.current;
+            if (layer.fit == Slides.Fit.FILL) cover(layer.picture.width, layer.picture.height, 0, 0, width, height, style.focusY);
+            else contain(layer.picture.width, layer.picture.height, 0, 0, width, height);
+            video.place(rect);
+            if (shown >= 1) video.start();
+            if (shown >= 1 && video.playing(layer.picture)) {
+                drawAround(canvas, layer, style, background, now, width, height);
+                return;
+            }
+        }
+        canvas.drawColor(background);
         if (current.previous != null && shown < 1) {
             drawLayer(canvas, current.previous, style, background, 255, now, width, height);
             animating = true;
@@ -162,6 +184,20 @@ final class SlideshowView extends View implements Native.Display {
         // Redraw each frame only while something moves: a fade, or a zoom that has not reached its end.
         if (style.zoom && now - current.current.start < zoomMillis(style)) animating = true;
         if (animating && visible) postInvalidateOnAnimation();
+    }
+
+    /** Draws everything but the video's place, so the texture behind this view shows through there. */
+    @SuppressWarnings("deprecation")
+    private void drawAround(Canvas canvas, Native.Layer layer, Slides.Style style, int background, long now,
+                            int width, int height) {
+        RectF hole = new RectF(rect);
+        canvas.save();
+        if (Build.VERSION.SDK_INT >= 26) canvas.clipOutRect(hole);
+        else canvas.clipRect(hole, Region.Op.DIFFERENCE);
+        canvas.drawColor(background);
+        drawLayer(canvas, layer, style, background, 255, now, width, height);
+        canvas.restore();
+        if (layer.marked || !layer.caption.isEmpty()) drawCaption(canvas, layer.caption, mark(layer, layer.picture), 255, width, height, width, height);
     }
 
     /** A photo zooms over its whole time on screen, including both fades, like the HTML renderer. */
@@ -178,7 +214,7 @@ final class SlideshowView extends View implements Native.Display {
         canvas.drawRect(0, 0, width, height, fillPaint);
         if (layer.partner == null) {
             drawPicture(canvas, layer.picture, layer.fit, style, alpha, now, layer.start, 0, 0, width, height);
-            if (!layer.caption.isEmpty()) drawCaption(canvas, layer.caption, alpha, width, height, width, height);
+            if (layer.marked || !layer.caption.isEmpty()) drawCaption(canvas, layer.caption, mark(layer, layer.picture), alpha, width, height, width, height);
             return;
         }
         // Two photos, each filling its half, with a thin line between them: side by side, or stacked.
@@ -190,15 +226,15 @@ final class SlideshowView extends View implements Native.Display {
             drawPicture(canvas, layer.picture, layer.fit, style, alpha, now, layer.start, 0, 0, width, half);
             drawPicture(canvas, layer.partner, layer.partnerFit, style, alpha, now, layer.start, 0, height - half, width, half);
             canvas.drawRect(0, half, width, height - half, fillPaint);
-            if (!layer.caption.isEmpty()) drawCaption(canvas, layer.caption, alpha, width, half, width, height);
-            if (!layer.partnerCaption.isEmpty()) drawCaption(canvas, layer.partnerCaption, alpha, width, height, width, height);
+            if (layer.marked || !layer.caption.isEmpty()) drawCaption(canvas, layer.caption, mark(layer, layer.picture), alpha, width, half, width, height);
+            if (layer.marked || !layer.partnerCaption.isEmpty()) drawCaption(canvas, layer.partnerCaption, mark(layer, layer.partner), alpha, width, height, width, height);
         } else {
             float half = (width - gap) / 2f;
             drawPicture(canvas, layer.picture, layer.fit, style, alpha, now, layer.start, 0, 0, half, height);
             drawPicture(canvas, layer.partner, layer.partnerFit, style, alpha, now, layer.start, width - half, 0, half, height);
             canvas.drawRect(half, 0, width - half, height, fillPaint);
-            if (!layer.caption.isEmpty()) drawCaption(canvas, layer.caption, alpha, half, height, width, height);
-            if (!layer.partnerCaption.isEmpty()) drawCaption(canvas, layer.partnerCaption, alpha, width, height, width, height);
+            if (layer.marked || !layer.caption.isEmpty()) drawCaption(canvas, layer.caption, mark(layer, layer.picture), alpha, half, height, width, height);
+            if (layer.marked || !layer.partnerCaption.isEmpty()) drawCaption(canvas, layer.partnerCaption, mark(layer, layer.partner), alpha, width, height, width, height);
         }
     }
 
@@ -219,12 +255,18 @@ final class SlideshowView extends View implements Native.Display {
         }
         if (fit == Slides.Fit.FILL) cover(picture.width, picture.height, left, top, w, h, style.focusY);
         else contain(picture.width, picture.height, left, top, w, h);
-        if (style.zoom) {
+        // Videos do not zoom, so their still frame lines up with the playing video.
+        if (style.zoom && !picture.photo.video) {
             float scale = (float) (1 + style.zoomAmount * clamp((now - start) / zoomMillis(style)));
             canvas.scale(scale, scale, left + w * picture.originX / 100f, top + h * picture.originY / 100f);
         }
         photoPaint.setAlpha(alpha);
-        canvas.drawBitmap(picture.bitmap, null, rect, photoPaint);
+        Bitmap still = picture.bitmap;
+        if (video != null && picture.photo.video) {
+            Bitmap last = video.lastFrame(picture);
+            if (last != null) still = last;
+        }
+        canvas.drawBitmap(still, null, rect, photoPaint);
         canvas.restore();
     }
 
@@ -248,13 +290,59 @@ final class SlideshowView extends View implements Native.Display {
      * Bottom right of the area ending at right and bottom, like the HTML renderer: 2.6% of the screen's short side, 3%
      * in from the edges, with a soft shadow.
      */
-    private void drawCaption(Canvas canvas, String caption, int alpha, float right, float bottom, int width, int height) {
+    private void drawCaption(Canvas canvas, String caption, Mark mark, int alpha, float right, float bottom,
+                             int width, int height) {
         float unit = Math.min(width, height) / 100f;
         captionPaint.setTextSize(2.6f * unit);
         captionPaint.setShadowLayer(1.5f * unit, 0, 0, Color.BLACK);
         captionPaint.setAlpha((int) (alpha * 0.85f));
         float textWidth = captionPaint.measureText(caption);
-        canvas.drawText(caption, right - 3 * unit - textWidth, bottom - 3 * unit - captionPaint.descent(), captionPaint);
+        float baseline = bottom - 3 * unit - captionPaint.descent();
+        float left = right - 3 * unit - textWidth;
+        canvas.drawText(caption, left, baseline, captionPaint);
+        if (mark == Mark.NONE) return;
+        float size = 2.4f * unit;
+        float x = left - size - (caption.isEmpty() ? 0 : unit);
+        // A dark copy underneath stands in for the text's shadow, which shapes only get from Android 9.
+        drawMark(canvas, mark, x + 0.15f * unit, baseline - size + 0.15f * unit, size, Color.BLACK, alpha / 2);
+        drawMark(canvas, mark, x, baseline - size, size, Color.WHITE, (int) (alpha * 0.85f));
+    }
+
+    private enum Mark { NONE, PHOTO, VIDEO }
+
+    private static Mark mark(Native.Layer layer, Native.Picture picture) {
+        if (!layer.marked) return Mark.NONE;
+        return picture.photo.video ? Mark.VIDEO : Mark.PHOTO;
+    }
+
+    /** A framed landscape for a photo, or a movie camera for a video, in a square of the given size. */
+    private void drawMark(Canvas canvas, Mark mark, float left, float top, float size, int color, int alpha) {
+        markPaint.setColor(color);
+        markPaint.setAlpha(alpha);
+        Path path = new Path();
+        if (mark == Mark.VIDEO) {
+            markPaint.setStyle(Paint.Style.FILL);
+            canvas.drawRoundRect(left, top + size * 0.2f, left + size * 0.66f, top + size * 0.8f,
+                size * 0.08f, size * 0.08f, markPaint);
+            path.moveTo(left + size * 0.66f, top + size * 0.5f);
+            path.lineTo(left + size, top + size * 0.22f);
+            path.lineTo(left + size, top + size * 0.78f);
+            path.close();
+            canvas.drawPath(path, markPaint);
+            return;
+        }
+        markPaint.setStyle(Paint.Style.STROKE);
+        markPaint.setStrokeWidth(size * 0.09f);
+        canvas.drawRoundRect(left + size * 0.05f, top + size * 0.12f, left + size * 0.95f, top + size * 0.88f,
+            size * 0.1f, size * 0.1f, markPaint);
+        markPaint.setStyle(Paint.Style.FILL);
+        path.moveTo(left + size * 0.18f, top + size * 0.74f);
+        path.lineTo(left + size * 0.4f, top + size * 0.45f);
+        path.lineTo(left + size * 0.55f, top + size * 0.62f);
+        path.lineTo(left + size * 0.66f, top + size * 0.52f);
+        path.lineTo(left + size * 0.82f, top + size * 0.74f);
+        path.close();
+        canvas.drawPath(path, markPaint);
     }
 
     /**
@@ -380,8 +468,19 @@ final class SlideshowView extends View implements Native.Display {
         }
 
         @Override public View create(Context context, KsTheme theme) {
-            SlideshowView view = open(context, theme, screen);
+            FrameLayout frame = new FrameLayout(context);
+            SlideshowView view = add(frame, context, theme, screen);
             Swipes.attach(view, context, theme, next, previous);
+            return frame;
+        }
+
+        /** Adds a slideshow to the frame, over the texture its videos play on. */
+        static SlideshowView add(FrameLayout frame, Context context, KsTheme theme, Native.Screen screen) {
+            TextureView texture = new TextureView(context);
+            frame.addView(texture, new FrameLayout.LayoutParams(1, 1));
+            SlideshowView view = open(context, theme, screen);
+            view.video = new VideoPlayer(texture, view, screen);
+            frame.addView(view, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
             return view;
         }
 
@@ -393,14 +492,25 @@ final class SlideshowView extends View implements Native.Display {
             return view;
         }
 
-        static void close(Native.Screen screen, SlideshowView view) { screen.detach(view); }
+        static void close(Native.Screen screen, SlideshowView view) {
+            screen.detach(view);
+            if (view.video != null) view.video.release();
+        }
+
+        private static SlideshowView in(View view) {
+            if (!(view instanceof FrameLayout)) return null;
+            View child = ((FrameLayout) view).getChildAt(1);
+            return child instanceof SlideshowView ? (SlideshowView) child : null;
+        }
 
         @Override public void onThemeChanged(View view, KsTheme theme) {
-            if (view instanceof SlideshowView) ((SlideshowView) view).setTheme(theme);
+            SlideshowView slideshow = in(view);
+            if (slideshow != null) slideshow.setTheme(theme);
         }
 
         @Override public void onDestroy(View view) {
-            if (view instanceof SlideshowView) screen.detach((SlideshowView) view);
+            SlideshowView slideshow = in(view);
+            if (slideshow != null) close(screen, slideshow);
         }
     }
 }

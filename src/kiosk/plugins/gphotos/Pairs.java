@@ -25,7 +25,7 @@ final class Pairs {
     }
 
     /** Vertical when tall, horizontal otherwise. */
-    static boolean shaped(Album.Photo photo, boolean tall) { return tall ? portrait(photo) : landscape(photo); }
+    static boolean shaped(Album.Photo photo, boolean tall) { return !photo.video && (tall ? portrait(photo) : landscape(photo)); }
 
     /**
      * The position in {@code bag} of the partner for {@code first}, or -1 when no photo of the shape is left: vertical
