@@ -184,6 +184,8 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     private int position = -1;
     private String lastPhotoId;
     private Slides.Frame shown;
+    /** The video slide whose time was restarted when it began to play. */
+    private Slides.Frame timed;
     private long shownAt;
     private Album.Photo prefetchedPhoto;
     private Slides.Frame prefetched;
@@ -275,6 +277,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
             }
         });
         screen.onNote(host::log);
+        screen.onPlaying(this::videoPlaying);
         message("Loading photos...", null);
         configure(settings);
     }
@@ -454,8 +457,21 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         else schedule(0, true);
     }
 
+    /** A video gets its whole time per photo from when it starts playing, however long it took to load. */
+    private void videoPlaying(Native.Picture picture) {
+        ScheduledExecutorService running = worker;
+        if (running == null || stopped) return;
+        running.execute(() -> {
+            Config c = config;
+            if (c == null || shown != picture || timed == picture || !active || !screenOn) return;
+            timed = picture;
+            schedule(c.intervalMs, true);
+        });
+    }
+
     @Override
     public void stop() throws InterruptedException {
+        screen.videos.clear();
         stopped = true;
         ScheduledExecutorService running = worker;
         cancel();
@@ -803,6 +819,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
      * The earlier photo goes on the left, or on top. If one of the pair fails to download, the other shows alone.
      */
     private Slides.Frame slide(Album.Photo first, Config c) throws IOException {
+        if (first.video) screen.videos.want(first.url);
         Album.Photo second = partner(c, first);
         if (second != null) {
             Album.Photo earlier = first, later = second;

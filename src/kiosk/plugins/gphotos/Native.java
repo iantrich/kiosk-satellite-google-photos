@@ -162,6 +162,19 @@ final class Native {
         /** Where views report problems, such as a video that will not play. */
         void onNote(java.util.function.Consumer<String> listener) { noteListener = listener; }
 
+        /** Videos downloaded ahead of the slides that show them. */
+        final VideoCache videos = new VideoCache();
+
+        private volatile java.util.function.Consumer<Picture> playingListener;
+
+        /** Told when a slide's video starts playing, from the main thread. */
+        void onPlaying(java.util.function.Consumer<Picture> listener) { playingListener = listener; }
+
+        void playing(Picture picture) {
+            java.util.function.Consumer<Picture> listener = playingListener;
+            if (listener != null) listener.accept(picture);
+        }
+
         void note(String message) {
             java.util.function.Consumer<String> listener = noteListener;
             if (listener != null) listener.accept(message);

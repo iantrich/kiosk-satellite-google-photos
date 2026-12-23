@@ -134,7 +134,7 @@ On Kiosk Satellite 2026.10.35 and later, the plugin draws the screensaver native
 
 ## Videos
 
-Turn on **Play videos** to play the videos in Google Photos albums, without sound. Each shows its first frame while fading in, then plays, looping until its time is up, so videos longer than **Time per photo** are cut off. Videos from other services are still skipped. Off by default. Needs Kiosk Satellite 2026.10.35 or later.
+Turn on **Play videos** to play the videos in Google Photos albums, without sound. The next video downloads ahead of time, at up to 720p. Each shows its first frame while fading in, then plays, looping until its time is up, so videos longer than **Time per photo** are cut off. Videos from other services are still skipped. Off by default. Needs Kiosk Satellite 2026.10.35 or later.
 
 ## Swiping on the screensaver
 

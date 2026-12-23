@@ -15,9 +15,6 @@ import android.widget.FrameLayout;
  * is drawn, and if nothing plays, the video's still frame shows instead. Main thread only.
  */
 final class VideoPlayer implements TextureView.SurfaceTextureListener {
-    /** Google's transcodes to try in turn: 1080p, 720p and 360p H.264. The original can be 4K HDR. */
-    private static final String[] FORMATS = {"=m37", "=m22", "=m18"};
-
     private final TextureView texture;
     private final View over;
     private final Native.Screen screen;
@@ -97,11 +94,14 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
     }
 
     private void open() {
-        if (picture == null || surface == null || player != null || format >= FORMATS.length) return;
+        if (picture == null || surface == null || player != null || format >= VideoCache.FORMATS.length) return;
         final MediaPlayer next = new MediaPlayer();
         player = next;
+        final long opened = System.currentTimeMillis();
+        final java.io.File file = screen.videos.file(picture.photo.url);
         try {
-            next.setDataSource(picture.photo.url + FORMATS[format]);
+            if (file != null) next.setDataSource(file.getPath());
+            else next.setDataSource(picture.photo.url + VideoCache.FORMATS[format]);
             next.setSurface(surface);
             next.setVolume(0, 0);
             next.setLooping(true);
@@ -113,6 +113,9 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
             next.setOnInfoListener((source, what, extra) -> {
                 if (source == player && what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                     rendering = true;
+                    screen.note("Video playing " + (System.currentTimeMillis() - opened) / 1000 + " s after loading began, "
+                        + (file != null ? "downloaded" : "streamed"));
+                    screen.playing(picture);
                     over.invalidate();
                 }
                 return false;
@@ -128,9 +131,9 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
     }
 
     private void failed(String reason) {
-        screen.note("Video " + FORMATS[format] + " did not play: " + reason);
+        screen.note("Video " + VideoCache.FORMATS[format] + " did not play: " + reason);
         stop();
-        if (++format < FORMATS.length) over.post(this::open);
+        if (++format < VideoCache.FORMATS.length) over.post(this::open);
     }
 
     private void stop() {
