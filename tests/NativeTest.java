@@ -308,7 +308,7 @@ public final class NativeTest {
     /** A video with its sound on stays past its time per photo, and moves on when it ends. */
     static void videoSound() throws Exception {
         TouchHost host = new TouchHost();
-        GooglePhotosPlugin plugin = new GooglePhotosPlugin(new PortraitHttp(), new SourcesTest.FakeShrinker(), new FakeDecoder());
+        GooglePhotosPlugin plugin = new GooglePhotosPlugin(new LandscapeHttp(), new SourcesTest.FakeShrinker(), new FakeDecoder());
         try {
             Map<String, Object> settings = settings(SHORT);
             settings.put("playVideos", true);
@@ -319,6 +319,8 @@ public final class NativeTest {
             Recorder view = new Recorder();
             screen.attach(view);
             await(() -> view.last() != null && !view.last().isMessage(), "First slide shown");
+            // Lets the first run finish, so turning the screensaver on does not replace the slide at once.
+            Thread.sleep(300);
             plugin.onEvent("ks.screensaver.state", Collections.<String, Object>singletonMap("active", true));
             Native.Picture first = view.last().current.picture;
             screen.unmuted(first, 60_000);

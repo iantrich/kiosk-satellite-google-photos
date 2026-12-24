@@ -47,6 +47,8 @@ final class SlideshowView extends View implements Native.Display {
     private Hud hud = Hud.NONE;
     // When the clock next needs drawing, so a stream of animation frames does not queue a redraw each.
     private long tickAt;
+    /** Redraws the elapsed time of a video with sound. */
+    private final Runnable elapsedTick = this::invalidate;
     private float scrimRadius;
     private KsTheme theme;
     private Native.Scene scene;
@@ -144,6 +146,7 @@ final class SlideshowView extends View implements Native.Display {
             drawHud(canvas, getWidth(), getHeight());
             drawThumbsButtons(canvas, getWidth(), getHeight());
             drawSpeakerButton(canvas, getWidth(), getHeight());
+            drawElapsed(canvas, getWidth(), getHeight());
         } catch (RuntimeException failure) {
             canvas.drawColor(Color.BLACK);
             if (!failed) {
@@ -209,6 +212,21 @@ final class SlideshowView extends View implements Native.Display {
             canvas.drawLine(x + size * 0.09f, y + size * 0.09f, x + size * 0.27f, y - size * 0.09f, markPaint);
         }
         markPaint.setStrokeCap(Paint.Cap.BUTT);
+    }
+
+    /** While a video has sound: how far in it is, in the bottom right corner above the date it was taken. */
+    private void drawElapsed(Canvas canvas, int width, int height) {
+        removeCallbacks(elapsedTick);
+        Native.Scene current = scene;
+        if (video == null || !video.loud() || current == null || current.isMessage()) return;
+        Native.Layer layer = current.current;
+        if (!video.playing(layer.picture)) return;
+        float unit = Math.min(width, height) / 100f;
+        // The caption's line, or the one above it when the date or its icon is there.
+        float above = layer.marked || !layer.caption.isEmpty() ? 3.8f * unit : 0;
+        drawCaption(canvas, Hud.elapsed(video.position(), video.duration()), Mark.NONE, 255,
+            width, height - above, width, height);
+        if (visible) postDelayed(elapsedTick, 250);
     }
 
     /**

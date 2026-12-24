@@ -78,6 +78,11 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
 
     boolean loud() { return loud; }
 
+    /** How far into the video with sound, and its length, in milliseconds. */
+    int position() { return loud && prepared ? player.getCurrentPosition() : 0; }
+
+    int duration() { return loud && prepared ? player.getDuration() : 0; }
+
     /** Turns the sound on, playing the video once from its start, or off again, back to looping. */
     void toggleSound() {
         if (player == null || !rendering) return;

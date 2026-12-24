@@ -36,6 +36,8 @@ public final class HudTest {
     }
 
     public static void main(String[] args) throws Exception {
+        if (!Hud.elapsed(7_900, 83_000).equals("0:07 / 1:23")) throw new AssertionError("Elapsed and length");
+        if (!Hud.elapsed(3_725_000, 0).equals("1:02:05")) throw new AssertionError("Hours, length unknown");
         Locale.setDefault(Locale.US);
         TimeZone.setDefault(UTC);
         time();

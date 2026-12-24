@@ -58,6 +58,18 @@ final class Hud {
         return format.format(new java.util.Date(millis));
     }
 
+    /** A video's elapsed time and length, such as 0:07 / 1:23, or the elapsed time alone if the length is unknown. */
+    static String elapsed(int positionMs, int durationMs) {
+        if (durationMs <= 0) return minutes(positionMs);
+        return minutes(Math.min(positionMs, durationMs)) + " / " + minutes(durationMs);
+    }
+
+    private static String minutes(int millis) {
+        int seconds = Math.max(0, millis) / 1000;
+        if (seconds < 3600) return String.format(Locale.US, "%d:%02d", seconds / 60, seconds % 60);
+        return String.format(Locale.US, "%d:%02d:%02d", seconds / 3600, seconds / 60 % 60, seconds % 60);
+    }
+
     /** Milliseconds until the clock next changes, at the start of the next minute. */
     static long untilNextMinute(long millis, TimeZone zone) {
         long local = millis + zone.getOffset(millis);
