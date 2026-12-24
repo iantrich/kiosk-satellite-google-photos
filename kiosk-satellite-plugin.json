@@ -71,7 +71,7 @@
       "title": "Play videos",
       "default": false,
       "group": "Timing",
-      "description": "Play Google Photos videos without sound. A video loops until its time is up, so longer ones are cut off. Needs Kiosk Satellite 2026.10.35 or later."
+      "description": "Play Google Photos videos, muted. A video loops until its time is up; tap its speaker button to hear it through to the end. With this on, double tap closes the screensaver. Needs Kiosk Satellite 2026.10.35 or later."
     },
     {
       "key": "swipeScreensaver",

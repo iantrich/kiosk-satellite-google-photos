@@ -47,6 +47,8 @@ final class SlideshowView extends View implements Native.Display {
     private Hud hud = Hud.NONE;
     // When the clock next needs drawing, so a stream of animation frames does not queue a redraw each.
     private long tickAt;
+    /** Redraws the elapsed time of a video with sound. */
+    private final Runnable elapsedTick = this::invalidate;
     private float scrimRadius;
     private KsTheme theme;
     private Native.Scene scene;
@@ -143,6 +145,8 @@ final class SlideshowView extends View implements Native.Display {
             draw(canvas, scene);
             drawHud(canvas, getWidth(), getHeight());
             drawThumbsButtons(canvas, getWidth(), getHeight());
+            drawSpeakerButton(canvas, getWidth(), getHeight());
+            drawElapsed(canvas, getWidth(), getHeight());
         } catch (RuntimeException failure) {
             canvas.drawColor(Color.BLACK);
             if (!failed) {
@@ -152,7 +156,10 @@ final class SlideshowView extends View implements Native.Display {
         }
     }
 
-    /** From the main thread. Calls thumbsDown with the photo whose thumbs down button is at x, y, if any. */
+    /**
+     * From the main thread. Turns a playing video's sound on or off if x, y is on the speaker button, or else calls
+     * thumbsDown with the photo whose thumbs down button is there, if any.
+     */
     void tap(float x, float y, java.util.function.Consumer<Album.Photo> thumbsDown) {
         Native.Scene current = scene;
         if (current == null || current.isMessage()) return;
@@ -160,8 +167,66 @@ final class SlideshowView extends View implements Native.Display {
         // Early in a crossfade the photo on its way out is still the one being looked at.
         if (current.previous != null && current.style.fadeSeconds > 0
             && System.currentTimeMillis() - current.fadeStart < current.style.fadeSeconds * 500) layer = current.previous;
+        if (video != null && video.playing(current.current.picture)
+            && ThumbsButtons.hitSpeaker(current.current, x, y, getWidth(), getHeight())) {
+            video.toggleSound();
+            return;
+        }
         Native.Picture picture = ThumbsButtons.hit(layer, x, y, getWidth(), getHeight());
         if (picture != null) thumbsDown.accept(picture.photo);
+    }
+
+    /** A speaker in a dark circle while a video plays: crossed out while muted, with sound waves once it is on. */
+    private void drawSpeakerButton(Canvas canvas, int width, int height) {
+        Native.Scene current = scene;
+        if (video == null || current == null || current.isMessage() || !video.playing(current.current.picture)) return;
+        float[] corner = ThumbsButtons.speaker(current.current, width, height);
+        if (corner == null) return;
+        float size = ThumbsButtons.size(width, height);
+        float x = corner[0] + size / 2, y = corner[1] + size / 2;
+        markPaint.setStyle(Paint.Style.FILL);
+        markPaint.setColor(Color.BLACK);
+        markPaint.setAlpha(110);
+        canvas.drawCircle(x, y, size / 2, markPaint);
+        markPaint.setColor(Color.WHITE);
+        markPaint.setAlpha(220);
+        Path speaker = new Path();
+        speaker.moveTo(x - size * 0.27f, y - size * 0.09f);
+        speaker.lineTo(x - size * 0.16f, y - size * 0.09f);
+        speaker.lineTo(x, y - size * 0.23f);
+        speaker.lineTo(x, y + size * 0.23f);
+        speaker.lineTo(x - size * 0.16f, y + size * 0.09f);
+        speaker.lineTo(x - size * 0.27f, y + size * 0.09f);
+        speaker.close();
+        canvas.drawPath(speaker, markPaint);
+        markPaint.setStyle(Paint.Style.STROKE);
+        markPaint.setStrokeWidth(size * 0.06f);
+        markPaint.setStrokeCap(Paint.Cap.ROUND);
+        if (video.loud()) {
+            for (float radius : new float[] {0.13f, 0.24f}) {
+                rect.set(x + size * (0.03f - radius), y - size * radius, x + size * (0.03f + radius), y + size * radius);
+                canvas.drawArc(rect, -45, 90, false, markPaint);
+            }
+        } else {
+            canvas.drawLine(x + size * 0.09f, y - size * 0.09f, x + size * 0.27f, y + size * 0.09f, markPaint);
+            canvas.drawLine(x + size * 0.09f, y + size * 0.09f, x + size * 0.27f, y - size * 0.09f, markPaint);
+        }
+        markPaint.setStrokeCap(Paint.Cap.BUTT);
+    }
+
+    /** While a video has sound: how far in it is, in the bottom right corner above the date it was taken. */
+    private void drawElapsed(Canvas canvas, int width, int height) {
+        removeCallbacks(elapsedTick);
+        Native.Scene current = scene;
+        if (video == null || !video.loud() || current == null || current.isMessage()) return;
+        Native.Layer layer = current.current;
+        if (!video.playing(layer.picture)) return;
+        float unit = Math.min(width, height) / 100f;
+        // The caption's line, or the one above it when the date or its icon is there.
+        float above = layer.marked || !layer.caption.isEmpty() ? 3.8f * unit : 0;
+        drawCaption(canvas, Hud.elapsed(video.position(), video.duration()), Mark.NONE, 255,
+            width, height - above, width, height);
+        if (visible) postDelayed(elapsedTick, 250);
     }
 
     /**
@@ -460,9 +525,10 @@ final class SlideshowView extends View implements Native.Display {
         if (current.isEmpty() && place.isEmpty() && before.isEmpty() || width == 0 || height == 0) return;
         float unit = Math.min(width, height) / 100f;
         float margin = 3 * unit;
-        // The clock and weather make room for the thumbs down button in the corner.
-        float start = photo && showing.current.reviewable
-            ? margin + ThumbsButtons.size(width, height) + 2.5f * unit : margin;
+        // The clock and weather make room for the buttons in the corner.
+        float[] speaker = photo ? ThumbsButtons.speaker(showing.current, width, height) : null;
+        float start = speaker != null ? speaker[0] + ThumbsButtons.size(width, height) + 2.5f * unit
+            : photo && showing.current.reviewable ? margin + ThumbsButtons.size(width, height) + 2.5f * unit : margin;
         long now = System.currentTimeMillis();
         java.util.TimeZone zone = java.util.TimeZone.getDefault();
         java.util.Locale locale = java.util.Locale.getDefault();

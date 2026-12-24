@@ -11,7 +11,7 @@ import android.view.View;
 import android.widget.FrameLayout;
 
 /**
- * Plays the current slide's video, muted and looping, on a texture behind the slideshow view. Until the first frame
+ * Plays the current slide's video, muted and looping until its sound is turned on, on a texture behind the slideshow view. Until the first frame
  * is drawn, and if nothing plays, the video's still frame shows instead. Main thread only.
  */
 final class VideoPlayer implements TextureView.SurfaceTextureListener {
@@ -26,6 +26,10 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
     private boolean prepared;
     private boolean rendering;
     private boolean visible = true;
+    /** Sound is on: the video plays once through rather than looping. */
+    private boolean loud;
+    /** It played through with sound and rests on its last frame until the slideshow moves on. */
+    private boolean ended;
     private Native.Picture frameOf;
     private Bitmap frame;
 
@@ -39,7 +43,14 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
     /** The slide now on screen, or null for a message. */
     void show(Native.Layer layer) {
         Native.Picture next = layer != null && layer.partner == null && layer.picture.photo.video ? layer.picture : null;
-        if (next == picture) return;
+        if (next == picture) {
+            // Shown again after playing through with sound, with nothing else to move to: loop quietly once more.
+            if (ended && player != null && visible) {
+                ended = false;
+                player.start();
+            }
+            return;
+        }
         // The outgoing video fades out from where it stopped.
         frameOf = null;
         frame = null;
@@ -65,6 +76,41 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
 
     boolean playing(Native.Picture shown) { return rendering && shown == picture; }
 
+    boolean loud() { return loud; }
+
+    /** How far into the video with sound, and its length, in milliseconds. */
+    int position() { return loud && prepared ? player.getCurrentPosition() : 0; }
+
+    int duration() { return loud && prepared ? player.getDuration() : 0; }
+
+    /** Turns the sound on, playing the video once from its start, or off again, back to looping. */
+    void toggleSound() {
+        if (player == null || !rendering) return;
+        if (loud) {
+            quiet();
+            return;
+        }
+        loud = true;
+        ended = false;
+        player.setLooping(false);
+        player.seekTo(0);
+        player.setVolume(1, 1);
+        if (visible) player.start();
+        screen.unmuted(picture, player.getDuration());
+        over.invalidate();
+    }
+
+    private void quiet() {
+        if (!loud) return;
+        loud = false;
+        if (player != null) {
+            player.setVolume(0, 0);
+            player.setLooping(true);
+        }
+        screen.muted(picture);
+        over.invalidate();
+    }
+
     Bitmap lastFrame(Native.Picture shown) { return shown == frameOf ? frame : null; }
 
     /** Sizes the texture to where the photo is drawn, which may reach past the screen when cropped. */
@@ -82,6 +128,8 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
 
     void visible(boolean now) {
         visible = now;
+        // Sound does not come back by itself after the screensaver or the screen was away.
+        if (!now) quiet();
         if (player == null || !prepared || !wanted) return;
         if (now) player.start(); else player.pause();
     }
@@ -111,7 +159,8 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
                 if (wanted && visible) ready.start();
             });
             next.setOnInfoListener((source, what, extra) -> {
-                if (source == player && what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
+                // Seeking back to the start may report this again.
+                if (source == player && !rendering && what == MediaPlayer.MEDIA_INFO_VIDEO_RENDERING_START) {
                     rendering = true;
                     screen.note("Video playing " + (System.currentTimeMillis() - opened) / 1000 + " s after loading began, "
                         + (file != null ? "downloaded" : "streamed"));
@@ -119,6 +168,16 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
                     over.invalidate();
                 }
                 return false;
+            });
+            next.setOnCompletionListener(done -> {
+                // Only reached with sound on, since a muted video loops.
+                if (done != player || !loud) return;
+                loud = false;
+                ended = true;
+                done.setVolume(0, 0);
+                done.setLooping(true);
+                screen.ended(picture);
+                over.invalidate();
             });
             next.setOnErrorListener((source, what, extra) -> {
                 if (source == player) failed(what + "/" + extra);
@@ -137,6 +196,8 @@ final class VideoPlayer implements TextureView.SurfaceTextureListener {
     }
 
     private void stop() {
+        quiet();
+        ended = false;
         rendering = false;
         prepared = false;
         MediaPlayer old = player;

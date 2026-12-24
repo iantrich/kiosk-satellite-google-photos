@@ -197,6 +197,34 @@ final class Native {
             if (listener != null) listener.accept(picture);
         }
 
+        /** Told when a video's sound goes on or off, and when it has played through with sound. Main thread. */
+        interface SoundListener {
+            void unmuted(Picture picture, long durationMs);
+
+            void muted(Picture picture);
+
+            void ended(Picture picture);
+        }
+
+        private volatile SoundListener soundListener;
+
+        void onSound(SoundListener listener) { soundListener = listener; }
+
+        void unmuted(Picture picture, long durationMs) {
+            SoundListener listener = soundListener;
+            if (listener != null) listener.unmuted(picture, durationMs);
+        }
+
+        void muted(Picture picture) {
+            SoundListener listener = soundListener;
+            if (listener != null) listener.muted(picture);
+        }
+
+        void ended(Picture picture) {
+            SoundListener listener = soundListener;
+            if (listener != null) listener.ended(picture);
+        }
+
         void note(String message) {
             java.util.function.Consumer<String> listener = noteListener;
             if (listener != null) listener.accept(message);
