@@ -301,7 +301,34 @@ public final class NativeTest {
         location();
         pairButtons();
         buttonAnimation();
+        videoSound();
         System.out.println("NativeTest passed");
+    }
+
+    /** A video with its sound on stays past its time per photo, and moves on when it ends. */
+    static void videoSound() throws Exception {
+        TouchHost host = new TouchHost();
+        GooglePhotosPlugin plugin = new GooglePhotosPlugin(new PortraitHttp(), new SourcesTest.FakeShrinker(), new FakeDecoder());
+        try {
+            Map<String, Object> settings = settings(SHORT);
+            settings.put("playVideos", true);
+            settings.put("interval", 5);
+            plugin.start(host, settings);
+            check(host.touch, "Videos need touches for their speaker button");
+            Native.Screen screen = screenOf(host.factory);
+            Recorder view = new Recorder();
+            screen.attach(view);
+            await(() -> view.last() != null && !view.last().isMessage(), "First slide shown");
+            plugin.onEvent("ks.screensaver.state", Collections.<String, Object>singletonMap("active", true));
+            Native.Picture first = view.last().current.picture;
+            screen.unmuted(first, 60_000);
+            Thread.sleep(6000);
+            check(view.last().current.picture == first, "Stays while its sound is on");
+            screen.ended(first);
+            await(() -> view.last().current.picture != first, "Moves on when it ends");
+        } finally {
+            plugin.stop();
+        }
     }
 
     /** The Screen inside the plugin, through the factory's constructor argument. */

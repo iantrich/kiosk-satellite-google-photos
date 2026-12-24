@@ -58,7 +58,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     static final class Config {
         final String links;
         final long refreshMs;
-        /** Play Google Photos videos, muted. Native renderer only. */
+        /** Play Google Photos videos, muted until the speaker button is tapped. Native renderer only. */
         final boolean videos;
         /** The Home Assistant to-do list a thumbs down adds to, or empty for no button. Native renderer only. */
         final String reviewList;
@@ -198,6 +198,9 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     private Slides.Frame shown;
     /** The video slide whose time was restarted when it began to play. */
     private Slides.Frame timed;
+    /** The video slide playing with sound, which stays until it ends, and the latest it may stay. Worker thread. */
+    private Slides.Frame held;
+    private long heldUntil;
     private long shownAt;
     private Album.Photo prefetchedPhoto;
     private Slides.Frame prefetched;
@@ -234,6 +237,8 @@ public final class GooglePhotosPlugin implements KioskPlugin {
     private boolean screensaverButtons;
     /** Whether it was last published with thumbs down buttons. */
     private boolean reviewing;
+    /** Whether it was last published with videos on, whose speaker button needs touches. */
+    private boolean playingVideos;
 
     private final PhotoView.Controls controls = new PhotoView.Controls() {
         @Override public void next() { schedule(0, true); }
@@ -282,6 +287,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         screensaverButtons = wantsButtons(settings);
         swiping = wantsSwipe(settings);
         reviewing = !todoList(settings).isEmpty();
+        playingVideos = wantsVideos(settings);
         publishNative(host);
         // Kiosk Satellite 2026.12.29 and later can also show the photos as a full-screen view.
         try {
@@ -300,6 +306,11 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         });
         screen.onNote(host::log);
         screen.onPlaying(this::videoPlaying);
+        screen.onSound(new Native.Screen.SoundListener() {
+            @Override public void unmuted(Native.Picture picture, long durationMs) { holdFor(picture, durationMs); }
+            @Override public void muted(Native.Picture picture) { release(picture, false); }
+            @Override public void ended(Native.Picture picture) { release(picture, true); }
+        });
         message("Loading photos...", null);
         configure(settings);
     }
@@ -317,15 +328,19 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         return Boolean.TRUE.equals(settings.get(SWIPE));
     }
 
+    private static boolean wantsVideos(Map<String, Object> settings) {
+        return Boolean.TRUE.equals(settings.get("playVideos"));
+    }
+
     /**
-     * Publishes the native screensaver with whatever of buttons, swipes and thumbs down is chosen. With any of them it
+     * Publishes the native screensaver with whatever of buttons, swipes, thumbs down and videos is chosen. With any of them it
      * keeps its touches, so Kiosk Satellite closes it on a double tap. One without touch screensavers gets the plain
      * one, and one without native screensavers is left to the HTML pages.
      */
     private void publishNative(PluginHost host) {
         SlideshowView.Factory plain = new SlideshowView.Factory(screen,
                 () -> { if (swiping) controls.next(); }, () -> { if (swiping) controls.previous(); }, this::thumbsDown);
-        if (screensaverButtons || swiping || reviewing) {
+        if (screensaverButtons || swiping || reviewing || playingVideos) {
             try {
                 host.publishScreensaverView(KEY, TITLE, screensaverButtons
                         ? new PhotoView.Screensaver(screen, controls)
@@ -451,10 +466,11 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         PluginHost h = host;
         if (h != null && nativeMode
                 && (screensaverButtons != wantsButtons(settings) || swiping != wantsSwipe(settings)
-                || reviewing == todoList(settings).isEmpty())) {
+                || reviewing == todoList(settings).isEmpty() || playingVideos != wantsVideos(settings))) {
             screensaverButtons = wantsButtons(settings);
             swiping = wantsSwipe(settings);
             reviewing = !todoList(settings).isEmpty();
+            playingVideos = wantsVideos(settings);
             publishNative(h);
         }
         Config next = new Config(settings);
@@ -589,11 +605,37 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         if (running == null || stopped) return;
         running.execute(() -> {
             Config c = config;
-            if (c == null || shown != picture || timed == picture || !active || !screenOn) return;
+            if (c == null || shown != picture || timed == picture || held == picture || !active || !screenOn) return;
             Native.Feedback feedback = screen.feedback(picture.photo.id);
             if (ThumbsButtons.state(feedback, System.currentTimeMillis()) == Native.Feedback.State.ADDED) return;
             timed = picture;
             schedule(c.intervalMs, true);
+        });
+    }
+
+    /** Sound was turned on: the video stays for its whole length instead of its time per photo. */
+    private void holdFor(Native.Picture picture, long durationMs) {
+        ScheduledExecutorService running = worker;
+        if (running == null || stopped) return;
+        running.execute(() -> {
+            if (shown != picture || !active || !screenOn) return;
+            held = picture;
+            // The end of the video moves on. This is only in case it never comes, with time to spare for buffering.
+            long most = (durationMs > 0 ? durationMs : 10 * MINUTE) + MINUTE;
+            heldUntil = System.currentTimeMillis() + most;
+            schedule(most, true);
+        });
+    }
+
+    /** The sound went off, or the video ended: back to the usual timer, or on to the next slide. */
+    private void release(Native.Picture picture, boolean ended) {
+        ScheduledExecutorService running = worker;
+        if (running == null || stopped) return;
+        running.execute(() -> {
+            Config c = config;
+            if (held != picture) return;
+            held = null;
+            if (c != null && shown == picture && active && screenOn) schedule(ended ? 0 : c.intervalMs, true);
         });
     }
 
@@ -635,6 +677,7 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         Config c = config;
         if (stopped || c == null) return;
         long retry = -1;
+        if (advance) held = null;
         try {
             if (c.links.isEmpty()) {
                 status("Add a shared album link to start.", false);
@@ -663,7 +706,10 @@ public final class GooglePhotosPlugin implements KioskPlugin {
         } finally {
             if (!stopped && latest(mine)) {
                 if (retry >= 0) schedule(retry, true);
-                else if (active && screenOn && !photos.isEmpty()) schedule(c.intervalMs, true);
+                else if (active && screenOn && !photos.isEmpty()) {
+                    // A redraw leaves a video with sound its time.
+                    schedule(held != null && held == shown ? heldUntil - System.currentTimeMillis() : c.intervalMs, true);
+                }
             }
         }
     }

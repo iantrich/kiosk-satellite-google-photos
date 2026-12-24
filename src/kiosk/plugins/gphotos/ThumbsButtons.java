@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 package kiosk.plugins.gphotos;
 
-/** Where the thumbs down buttons sit: the lower left corner of each photo on screen. */
+/** Where the buttons over the slideshow sit: thumbs down in the lower left corner of each photo, speaker beside it. */
 final class ThumbsButtons {
     private ThumbsButtons() {}
 
@@ -49,6 +49,23 @@ final class ThumbsButtons {
         float gap = Math.max(2f, Math.min(width, height) / 200f);
         if (layer.stacked) return new float[][] {{margin, (height - gap) / 2f - margin - size}, corner};
         return new float[][] {corner, {width - (width - gap) / 2f + margin, height - margin - size}};
+    }
+
+    /**
+     * The left and top of the speaker button, or null for anything but a video alone on screen. It sits to the right of
+     * the thumbs down, far enough that their targets do not overlap, or in the corner without one.
+     */
+    static float[] speaker(Native.Layer layer, int width, int height) {
+        if (layer == null || layer.partner != null || !layer.picture.photo.video) return null;
+        float size = size(width, height), margin = 0.03f * Math.min(width, height);
+        return new float[] {layer.reviewable ? margin + size * 1.5f : margin, height - margin - size};
+    }
+
+    static boolean hitSpeaker(Native.Layer layer, float x, float y, int width, int height) {
+        float[] corner = speaker(layer, width, height);
+        float size = size(width, height), slack = size / 4;
+        return corner != null && x >= corner[0] - slack && x <= corner[0] + size + slack
+            && y >= corner[1] - slack && y <= corner[1] + size + slack;
     }
 
     /** The photo whose button is at x, y, or null. The target is half as wide again as the button, for fingers. */
